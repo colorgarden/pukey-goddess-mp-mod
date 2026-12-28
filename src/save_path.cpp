@@ -103,9 +103,21 @@ bool contains_segment_pair(const std::vector<std::wstring>& segments,
 }
 
 bool is_save_target(const std::vector<std::wstring>& segments) {
-    if (!ends_with_sav(segments)) return false;
+    if (segments.empty()) return false;
+    const std::wstring& name = segments.back();
+    const bool is_tmp_sav = [&]() {
+        constexpr wchar_t suffix[] = L".sav.tmp";
+        if (name.size() < 8) return false;
+        const size_t off = name.size() - 8;
+        for (size_t i = 0; i < 8; ++i) {
+            if (name[off + i] != suffix[i]) return false;
+        }
+        return true;
+    }();
+    if (!ends_with_sav(segments) && !is_tmp_sav) return false;
     if (contains_segment_pair(segments, L"saved", L"savegames")) return true;
-    return contains_segment_pair(segments, L"pukey_goddess_shot_trick", L"saved");
+    if (contains_segment_pair(segments, L"pukey_goddess_shot_trick", L"saved")) return true;
+    return contains_segment_pair(segments, L"alliancearts", L"pukey_goddess_shot_trick");
 }
 
 bool is_mutating_request(const CreateFileRequest& req) noexcept {
@@ -231,6 +243,37 @@ bool find_direct_saved_save_file(const std::vector<std::wstring>& segments, size
     return false;
 }
 
+bool find_locallow_save_file(const std::vector<std::wstring>& segments,
+                             std::wstring_view mp_folder,
+                             size_t& insert_idx) {
+    if (segments.size() < 3) return false;
+    const std::wstring& name = segments.back();
+    const bool ends_sav = ends_with_sav(segments);
+    bool ends_tmp = false;
+    if (!ends_sav && name.size() >= 8) {
+        constexpr wchar_t suffix[] = L".sav.tmp";
+        const size_t off = name.size() - 8;
+        ends_tmp = true;
+        for (size_t i = 0; i < 8; ++i) {
+            if (name[off + i] != suffix[i]) { ends_tmp = false; break; }
+        }
+    }
+    if (!ends_sav && !ends_tmp) return false;
+    std::wstring lower_folder;
+    lower_folder.reserve(mp_folder.size());
+    for (wchar_t c : mp_folder) lower_folder.push_back(to_ascii_lower(c));
+    for (size_t i = 0; i + 2 < segments.size(); ++i) {
+        if (!segment_equals(segments[i], L"alliancearts")) continue;
+        if (!segment_equals(segments[i + 1], L"pukey_goddess_shot_trick")) continue;
+        if (segment_equals(segments[i + 2], lower_folder)) return false;
+        if (segment_equals(segments[i + 2], L"saved") ||
+            segment_equals(segments[i + 2], L"savegames")) return false;
+        insert_idx = i + 2;
+        return true;
+    }
+    return false;
+}
+
 std::wstring join_segments(const std::wstring& prefix, const std::vector<std::wstring>& segments) {
     size_t total = prefix.size();
     for (const std::wstring& segment : segments) total += segment.size() + 1;
@@ -272,7 +315,8 @@ bool redirect_save_path(std::wstring_view path, std::wstring& out_redirected,
         }
 
         size_t insert_idx = 0;
-        if (find_direct_saved_save_file(parsed.segments, insert_idx)) {
+        if (find_direct_saved_save_file(parsed.segments, insert_idx) ||
+            find_locallow_save_file(parsed.segments, mp_folder, insert_idx)) {
             parsed.segments.insert(
                 parsed.segments.begin() + static_cast<std::ptrdiff_t>(insert_idx),
                 std::wstring(mp_folder));

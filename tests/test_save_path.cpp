@@ -205,6 +205,24 @@ void test_redirect_leaves_non_saves_untouched() {
     PGMP_ASSERT(out == L"<untouched>");
 }
 
+void test_locallow_actual_game_saves() {
+    const std::wstring_view game_sav =
+        L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\GameData.sav";
+    const std::wstring_view sys_sav =
+        L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SystemData.sav";
+    expect_redirect(game_sav,
+                    L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\GameData.sav");
+    expect_redirect(sys_sav,
+                    L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\SystemData.sav");
+    expect_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\GameData.sav.tmp",
+                    L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\GameData.sav.tmp");
+    expect_no_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\steam_autocloud.vdf");
+    expect_no_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\GameData.sav");
+    PGMP_ASSERT(blocks(game_sav, write_req()));
+    PGMP_ASSERT(blocks(sys_sav, write_req()));
+    PGMP_ASSERT(!blocks(game_sav, read_req()));
+}
+
 void test_parent_directory_of() {
     PGMP_ASSERT(parent_directory_of(L"C:\\Game\\Saved\\SaveGames_MP\\Slot01.sav") ==
                 L"C:\\Game\\Saved\\SaveGames_MP");
@@ -236,6 +254,7 @@ void run_save_path_tests() {
     test_redirect_dot_segments();
     test_redirect_direct_saved_files();
     test_redirect_leaves_non_saves_untouched();
+    test_locallow_actual_game_saves();
     test_parent_directory_of();
     std::printf("[PASS] save path tests\n");
 }
