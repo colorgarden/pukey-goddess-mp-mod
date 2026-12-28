@@ -126,6 +126,15 @@ void GameContext::set_net_status(const std::string& status) {
     meta_.net_status = status;
 }
 
+void GameContext::set_net_identity(const std::string& local_name, const std::string& peer_name,
+                                   bool peer_connected, uint32_t rtt_ms) {
+    std::lock_guard<std::mutex> lock(meta_mtx_);
+    meta_.local_player_name = local_name;
+    meta_.peer_name = peer_name;
+    meta_.peer_connected = peer_connected;
+    meta_.rtt_ms = rtt_ms;
+}
+
 void GameContext::set_save_guard_active(bool active) {
     std::lock_guard<std::mutex> lock(meta_mtx_);
     meta_.save_guard_active = active;
@@ -172,6 +181,10 @@ void GameContext::refresh_snapshot() {
     {
         std::lock_guard<std::mutex> lock(meta_mtx_);
         snap.net_status          = meta_.net_status;
+        snap.peer_connected      = meta_.peer_connected;
+        snap.rtt_ms              = meta_.rtt_ms;
+        snap.local_player_name   = meta_.local_player_name;
+        snap.peer_name           = meta_.peer_name;
         snap.save_guard_active   = meta_.save_guard_active;
         snap.fair_pvp            = meta_.fair_pvp;
         snap.hooks_ok            = meta_.hooks_ok;
@@ -217,7 +230,8 @@ void GameContext::refresh_snapshot() {
     };
 
     void* mgs = main_game_sub_.load();
-    if (valid(mgs)) {
+    snap.in_game = valid(mgs);
+    if (snap.in_game) {
         snap.turn       = ue::read_mem<int32_t>(mgs, ue::off::MGS_CurrentTurn);
         snap.deck_count = array_count(mgs, ue::off::MGS_DrinkDeck);
         snap.hand_count = array_count(mgs, ue::off::MGS_PlayerDrinkHand);

@@ -284,10 +284,28 @@ std::string MultiplayerEngine::net_status_text() const {
     return net_.status_summary();
 }
 
+bool MultiplayerEngine::is_in_game() const {
+    return valid_object(GameContext::instance().main_game_sub());
+}
+
 void MultiplayerEngine::publish_meta_snapshot() {
     GameContext& ctx = GameContext::instance();
+    std::string local_name;
+    {
+        std::lock_guard<std::mutex> lk(cfg_mtx_);
+        local_name = cfg_.net.player_name;
+    }
+    const std::string peer_name = net_.peer_name();
+    const bool connected = net_.is_connected();
+    const uint32_t rtt_ms = net_.rtt_ms();
+    ctx.set_net_identity(local_name, peer_name, connected, rtt_ms);
     LiveGameSnapshotV2 snap = ctx.snapshot();
     snap.net_status = net_status_text();
+    snap.peer_connected = connected;
+    snap.in_game = is_in_game();
+    snap.rtt_ms = rtt_ms;
+    snap.local_player_name = local_name;
+    snap.peer_name = peer_name;
     snap.save_guard_active = save_guard_active_.load();
     snap.fair_pvp = fair_pvp_active_.load();
     snap.hooks_ok = hooks_ok_.load();
@@ -296,7 +314,13 @@ void MultiplayerEngine::publish_meta_snapshot() {
 
 void MultiplayerEngine::update_meta_in_context(bool refresh_live) {
     GameContext& ctx = GameContext::instance();
+    std::string local_name;
+    {
+        std::lock_guard<std::mutex> lk(cfg_mtx_);
+        local_name = cfg_.net.player_name;
+    }
     ctx.set_net_status(net_status_text());
+    ctx.set_net_identity(local_name, net_.peer_name(), net_.is_connected(), net_.rtt_ms());
     ctx.set_save_guard_active(save_guard_active_.load());
     ctx.set_fair_pvp(fair_pvp_active_.load());
     ctx.set_hooks_ok(hooks_ok_.load());
@@ -513,16 +537,31 @@ bool MultiplayerEngine::initialize(uintptr_t module_base, const std::string& mod
         return false;
     }
 
+    PrologueSpec end_spec{};
+    end_spec.id = HookId::Count;
+    end_spec.name = "MainGame_End";
+    end_spec.rva = ue::rva::MainGame_End;
+    end_spec.patch_len = 15;
+    const uint8_t end_expected[15] = {
+        0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x80, 0x79,
+        0x58, 0x00, 0x48, 0x8B, 0xD9, 0x74, 0x46
+    };
+    std::memcpy(end_spec.expected, end_expected, sizeof(end_expected));
+    if (!hk_main_game_end_.install_verified(
+            reinterpret_cast<void*>(module_base_ + ue::rva::MainGame_End),
+            reinterpret_cast<void*>(&detour_main_game_end), end_spec)) {
+        push_log("[MOD] Warning: MainGame_End hook not installed");
+    }
+
     hooks_ok_.store(true);
     ctx.set_hooks_ok(true);
     initialized_.store(true);
     push_log("[MOD] PGMP v2 engine initialized (PE verified, hooks installed)");
 
     life.unlock();
+    update_meta_in_context(false);
     if (loaded.net.role != Role::Offline) {
-        apply_and_start_network(loaded);
-    } else {
-        update_meta_in_context(false);
+        push_log("[MOD] Loaded MP config; enter the game then press F8 -> Start/Connect");
     }
     return true;
 }
@@ -530,6 +569,7 @@ bool MultiplayerEngine::initialize(uintptr_t module_base, const std::string& mod
 void MultiplayerEngine::shutdown() {
     disconnect_network();
     std::lock_guard<std::mutex> life(lifecycle_mtx_);
+    hk_main_game_end_.remove();
     if (registry_) {
         registry_->remove_all();
         registry_.reset();
@@ -597,6 +637,11 @@ bool MultiplayerEngine::apply_and_start_network(const ModConfig& new_cfg) {
         life.unlock();
         disconnect_network();
         return true;
+    }
+    if (!is_in_game()) {
+        push_log("[MOD] Enter the game (3D scene) before starting multiplayer");
+        update_meta_in_context(true);
+        return false;
     }
 
     configure_modules(new_cfg);
@@ -1042,6 +1087,7 @@ void MultiplayerEngine::activate_new_match_on_game_thread(uint32_t match_id) {
 void MultiplayerEngine::handle_exec_start(void* subsystem) {
     GameContext& ctx = GameContext::instance();
     if (subsystem) ctx.set_main_game_sub(subsystem);
+    update_meta_in_context(true);
     if (!mp_session_active_.load()) {
         push_log("[MOD] MainGame execStart (offline)");
         return;
@@ -1370,6 +1416,24 @@ void MultiplayerEngine::detour_exec_start(void* subsystem, void* stack, void* re
                     : nullptr;
     if (orig) orig(subsystem, stack, result);
     if (eng.initialized_.load()) eng.handle_exec_start(subsystem);
+}
+
+void MultiplayerEngine::handle_main_game_end(void* subsystem) {
+    (void)subsystem;
+    GameContext::instance().set_main_game_sub(nullptr);
+    if (mp_session_active_.load()) {
+        push_log("[MOD] MainGame ended; disconnecting MP and disabling save isolation");
+        disconnect_network();
+    } else {
+        update_meta_in_context(true);
+    }
+}
+
+void MultiplayerEngine::detour_main_game_end(void* subsystem) {
+    MultiplayerEngine& eng = MultiplayerEngine::instance();
+    auto orig = eng.hk_main_game_end_.original<void (*)(void*)>();
+    if (orig) orig(subsystem);
+    if (eng.initialized_.load()) eng.handle_main_game_end(subsystem);
 }
 
 void MultiplayerEngine::detour_state_transition(void* state_ability) {

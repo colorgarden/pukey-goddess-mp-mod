@@ -15,6 +15,11 @@ namespace pgmp {
 struct LiveGameSnapshotV2 {
     // Session / guard
     std::string net_status;
+    bool        peer_connected = false;
+    bool        in_game        = false;
+    uint32_t    rtt_ms = 0;
+    std::string local_player_name;
+    std::string peer_name;
     bool        save_guard_active = false;
     bool        fair_pvp          = false;
     bool        hooks_ok          = false;
@@ -112,6 +117,8 @@ public:
     size_t pending_game_thread_commands() const;
 
     void set_net_status(const std::string& status);
+    void set_net_identity(const std::string& local_name, const std::string& peer_name,
+                          bool peer_connected, uint32_t rtt_ms);
     void set_save_guard_active(bool active);
     void set_fair_pvp(bool enabled);
     void set_hooks_ok(bool ok);
@@ -130,6 +137,10 @@ public:
 private:
     struct MetaState {
         std::string net_status = "offline";
+        std::string local_player_name;
+        std::string peer_name;
+        bool        peer_connected = false;
+        uint32_t    rtt_ms = 0;
         bool        save_guard_active = false;
         bool        fair_pvp          = false;
         bool        hooks_ok          = false;

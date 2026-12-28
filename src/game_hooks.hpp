@@ -34,6 +34,7 @@ public:
     void disconnect_network();
     void force_resync();
     void send_chat(const std::string& text);
+    bool is_in_game() const;
 
     ModConfig config() const;
     LiveGameSnapshotV2 snapshot() const;
@@ -51,6 +52,7 @@ private:
 
     static bool detour_process_event(void* self, void* function, void* params);
     static void detour_exec_start(void* subsystem, void* stack, void* result);
+    static void detour_main_game_end(void* subsystem);
     static void detour_state_transition(void* state_ability);
 
     static void* detour_select_fam_skill(void* subsystem);
@@ -93,6 +95,7 @@ private:
     void send_full_snapshot_on_game_thread();
     void apply_canonical_on_game_thread(const CanonicalMatchState& snap);
     void activate_new_match_on_game_thread(uint32_t match_id);
+    void handle_main_game_end(void* subsystem);
 
     bool accept_event_packet(const DecodedPacket& pkt, uint32_t match_id);
     bool packet_enabled(const DecodedPacket& pkt) const;
@@ -118,6 +121,7 @@ private:
     SyncStatus   status_;
 
     std::unique_ptr<HookRegistry> registry_;
+    InlineHook hk_main_game_end_;
     std::atomic<bool> initialized_{false};
     std::atomic<bool> hooks_ok_{false};
     std::atomic<bool> mp_session_active_{false};
