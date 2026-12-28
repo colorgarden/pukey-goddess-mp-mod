@@ -242,6 +242,12 @@ const char* const kUiTexts[] = {
     u8"存档隔离未启用 (单机模式)",
     u8"网络:", u8"正在等待对手操作...",
     u8"联机设置", u8"联机模式",
+    u8"房间成员", u8"房主", u8"客机", u8"单机",
+    u8"本机: %s [%s] (你)",
+    u8"对手: %s [已连接] (延迟 %u ms)", u8"未知玩家",
+    u8"对手: 等待玩家加入 (监听 0.0.0.0:%u)",
+    u8"对手: 等待连接房主 (%s:%u)",
+    u8"对手: 无 (单机模式)", u8"房间人数: %d / 2",
     u8"房主 (Host)", u8"客机 (Client)", u8"单机离线 (Offline)",
     u8"房主 IP", u8"端口", u8"玩家昵称",
     u8"联机选项", u8"公平对战 (统一初始金币与灵魂修正)",
@@ -268,6 +274,7 @@ const char* const kUiTexts[] = {
     u8"延迟 ", u8"对手",
     u8"掉线自动重连 (AutoReconnect)", u8"立即重连",
     u8"连接中断，正在自动重连...", u8"连接中断，请点击 立即重连",
+    u8"请先进入游戏（3D 场景）后再开启联机",
     u8"液态玻璃效果", u8"启用液态玻璃特效 (Liquid Glass)",
     u8"模糊半径", u8"折射强度", u8"色散强度", u8"玻璃着色浓度",
 };
@@ -536,6 +543,36 @@ void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
         }
     }
 
+    if (cfg.net.role != Role::Offline && !snap.in_game) {
+        draw_status_pill(u8"请先进入游戏（3D 场景）后再开启联机",
+                         IM_COL32(190, 110, 36, 228), IM_COL32(255, 198, 112, 245));
+    }
+
+    ImGui::TextColored(section, "%s", u8"房间成员");
+    {
+        const std::string local_name = snap.local_player_name.empty()
+            ? cfg.net.player_name : snap.local_player_name;
+        const char* role_cn = (cfg.net.role == Role::Host) ? u8"房主"
+                            : (cfg.net.role == Role::Client ? u8"客机" : u8"单机");
+        ImGui::BulletText(u8"本机: %s [%s] (你)", local_name.c_str(), role_cn);
+        if (snap.peer_connected) {
+            const char* peer_display = snap.peer_name.empty() ? u8"未知玩家" : snap.peer_name.c_str();
+            ImGui::BulletText(u8"对手: %s [已连接] (延迟 %u ms)",
+                              peer_display, static_cast<unsigned>(snap.rtt_ms));
+        } else if (cfg.net.role == Role::Host) {
+            ImGui::BulletText(u8"对手: 等待玩家加入 (监听 0.0.0.0:%u)",
+                              static_cast<unsigned>(cfg.net.port));
+        } else if (cfg.net.role == Role::Client) {
+            ImGui::BulletText(u8"对手: 等待连接房主 (%s:%u)",
+                              cfg.net.host.c_str(), static_cast<unsigned>(cfg.net.port));
+        } else {
+            ImGui::BulletText(u8"对手: 无 (单机模式)");
+        }
+        const int members = (cfg.net.role == Role::Offline) ? 0 : (snap.peer_connected ? 2 : 1);
+        ImGui::TextDisabled(u8"房间人数: %d / 2", members);
+    }
+
+    ImGui::Separator();
     ImGui::TextColored(section, "%s", u8"联机设置");
     ImGui::SetNextItemWidth(230.0f);
     ImGui::Combo(u8"联机模式", &g_ui.role,
@@ -569,6 +606,8 @@ void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
     ImGui::EndDisabled();
 
     ImGui::Separator();
+    const bool need_in_game = (g_ui.role != 2) && !snap.in_game;
+    ImGui::BeginDisabled(need_in_game);
     if (accent_button(u8"启动 / 连接", ImVec2(140.0f, 0.0f))) {
         apply_lobby_settings(engine);
     }
@@ -576,6 +615,7 @@ void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
     if (accent_button(u8"立即重连", ImVec2(120.0f, 0.0f))) {
         engine.apply_and_start_network(collect_lobby_config(engine));
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button(u8"断开联机", ImVec2(110.0f, 0.0f))) {
         engine.disconnect_network();
@@ -768,6 +808,7 @@ void draw_main_panel(MultiplayerEngine& engine) {
     const ModConfig cfg = engine.config();
 
     ImGui::SetNextWindowSize(ImVec2(600.0f, 700.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(480.0f, 380.0f), ImVec2(FLT_MAX, FLT_MAX));
     ImGui::SetNextWindowPos(ImVec2(40.0f, 40.0f), ImGuiCond_FirstUseEver);
 
     const bool glass_bg = g_ui.glass_enabled && g_glass_drew_last_frame;
@@ -780,8 +821,7 @@ void draw_main_panel(MultiplayerEngine& engine) {
     }
 
     bool open = true;
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
-                                   ImGuiWindowFlags_NoSavedSettings;
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_None;
     if (ImGui::Begin(u8"酒鬼女神的酒诡 · TCP 联机面板  [F8 显隐 | F9 强同步]###PGMP_OVERLAY",
                      &open, flags)) {
         if (g_ui.glass_enabled) {
@@ -961,7 +1001,17 @@ bool create_imgui_context_and_platform() {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
+    static std::string s_imgui_ini_path;
+    if (s_imgui_ini_path.empty()) {
+        wchar_t exe_path[MAX_PATH]{};
+        const DWORD n = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+        std::wstring dir = (n > 0 && n < MAX_PATH) ? std::wstring(exe_path, n) : std::wstring();
+        const size_t slash = dir.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) dir.resize(slash + 1);
+        dir += L"pukey_imgui.ini";
+        s_imgui_ini_path = wide_to_utf8(dir);
+    }
+    io.IniFilename = s_imgui_ini_path.empty() ? nullptr : s_imgui_ini_path.c_str();
     io.LogFilename = nullptr;
     apply_theme();
     load_cjk_font(io);
