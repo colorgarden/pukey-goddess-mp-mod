@@ -6,7 +6,7 @@
 >
 > 使用本项目可能导致：**游戏崩溃、卡死、掉线、联机状态不同步、回合卡住、原版存档或 Steam 成就异常**等问题。
 >
-> **使用前请务必手动备份原版存档目录（`Saved\SaveGames`）与 Steam 云存档，并仅在测试存档 / 副本进度中体验，切勿用于唯一存档。**
+> **使用前请务必手动备份原版存档目录（`%USERPROFILE%\AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\` 下的 `GameData.sav` / `SystemData.sav`）与 Steam 云存档，并仅在测试存档 / 副本进度中体验，切勿用于唯一存档。**
 >
 > 本项目为非官方社区 Mod，与游戏开发商、发行商及 Valve 均无关联；因使用本 Mod 造成的任何存档损坏或数据丢失，作者不承担责任。如不接受上述风险，请立即停止使用。
 
@@ -22,11 +22,11 @@
 - **完整醉酒度 / TP / LP / 冷却 / Bust 系统**：完整同步 10 项醉酒度字段、`TotalTP`、`LP / MaxLP`、4 项规则状态标志，支持对手爆杯传导。
 - **灵魂系统**：灵魂获取去重、重置当轮规则（保留被动）、逐字节同步 `0x68` 字节 `FBCS_SoulModifierTotals`、FairPvP 灵魂修正值对齐，并在离线后恢复本地原值。
 - **三层本地存档与成就零污染隔离**：
-  1. **独立联机存档目录（默认 `SaveMode=redirect`）**：Win32 `CreateFileW / CreateFile2 / DeleteFileW / MoveFileW / ReplaceFileW / GetFileAttributesW / GetFileAttributesExW / FindFirstFileW / CreateDirectoryW` 全链路重定向，联机存档独立写入 `Saved\SaveGames_MP\`，原版 `Saved\SaveGames\` 零改动；同时支持 `SaveMode=block` 严格禁止联机写入原版存档。
+  1. **独立联机存档目录（默认 `SaveMode=redirect`）**：Win32 `CreateFileW / CreateFile2 / DeleteFileW / MoveFileW / ReplaceFileW / GetFileAttributesW / GetFileAttributesExW / FindFirstFileW / CreateDirectoryW` 全链路重定向；联机期间真实存档 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\*.sav`（`GameData.sav` / `SystemData.sav`）透明重定向到独立目录 `...\PUKEY_GODDESS_SHOT_TRICK\SaveGames_MP\`，同时兼容 `Saved\SaveGames` 路径；原版存档零改动；另支持 `SaveMode=block` 严格禁止联机写入原版存档。
   2. **成就隔离**：联机期间临时修补 `Achievement_IsDisabled`，屏蔽 Steam 成就误触发，退出联机后精确还原。
   3. **内存进度沙盒**：联机前一次性快照 15 项进度标量与两组 `0x68` 字节灵魂修正值，退出联机后原样恢复。
 - **掉线重连**：自动重连（`AutoReconnect=1`）与界面「立即重连」按钮；房主持久监听并自动下发全量状态快照。
-- **简体中文 Dear ImGui 液态玻璃悬浮窗**：支持 DirectX 11 与 DirectX 12，自动加载系统微软雅黑 / 黑体 / 宋体等 CJK 字体，内置 **液态玻璃（Liquid Glass）** 实时模糊、折射、7 波段色散与高光效果，并可在面板内实时调节；若 DXGI 未在 6 秒内捕获，自动降级为简体中文 Unicode Win32 悬浮窗。
+- **简体中文 Dear ImGui 液态玻璃悬浮窗**：支持 DirectX 11 与 DirectX 12，自动加载系统微软雅黑 / 黑体 / 宋体等 CJK 字体，内置 **液态玻璃（Liquid Glass）** 实时模糊、折射、7 波段色散与高光效果，并可在面板内实时调节；窗口支持像桌面窗口一样自由拖拽、边缘缩放与折叠，尺寸位置保存在游戏目录 `pukey_imgui.ini`；若 DXGI 未在 6 秒内捕获，自动降级为简体中文 Unicode Win32 悬浮窗。
 - **一键安装器**：Linux（Python，自动扫描 Steam 库并写入 `localconfig.vdf` 启动参数）与 Windows（原生 PowerShell / BAT，免 Python）。
 
 ---
@@ -104,22 +104,23 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
 
 ## 联机使用说明
 
-1. **房主（Host）**：在 `pukey_mp.ini` 设置 `Mode=host`（或游戏内按 `F8` 打开面板选择「房主 (Host)」→ 点击「启动 / 连接」），默认监听 TCP `27420`。
-2. **客机（Client）**：设置 `Mode=client`、`Host=<房主局域网 IP / Tailscale / ZeroTier / 公网端口转发 IP>`、`Port=27420`，在面板点击「启动 / 连接」。
-3. **面板快捷键**：
-   - **`F8`**：显示 / 隐藏中文 ImGui 液态玻璃悬浮窗（折叠时为角落迷你胶囊，可随时展开）。
+1. **启动顺序（重要）**：游戏启动与主菜单阶段不会开启联机、也不会启用存档隔离（不影响「继续游戏 / 新游戏 / 菜单 3D 界面」）；**必须先进入游戏内的 3D 对局场景**，再按 `F8` 打开面板开启联机。主菜单中「启动 / 连接」按钮会提示先进入游戏。
+2. **房主（Host）**：进入游戏后按 `F8`，选择「房主 (Host)」→ 点击「启动 / 连接」，默认监听 `0.0.0.0:27420`（`pukey_mp.ini` 中的 `Mode=host` 仅作为进入游戏后的默认选项，不会在主菜单自动启动）。
+3. **客机（Client）**：进入游戏后按 `F8`，选择「客机 (Client)」、`Host=<房主局域网 IP / Tailscale / ZeroTier / 公网端口转发 IP>`、`Port=27420`，点击「启动 / 连接」。
+4. **面板快捷键与窗口**：
+   - **`F8`**：显示 / 隐藏中文 ImGui 液态玻璃悬浮窗（折叠时为角落迷你胶囊，可随时展开）；悬浮窗可像桌面窗口一样拖拽、拖动边缘缩放与折叠，尺寸位置自动保存至 `pukey_imgui.ini`。
    - **`F9`**：强制全量状态重同步（房主下发 `FullStateSnapshot`）。
-   - 面板包含三个分页：**联机大厅**（模式/IP/端口/昵称、FairPvP、存档隔离模式与目录、液态玻璃参数、自动重连 / 立即重连）、**对局监控**（双方金币、酒精度/上限、TP、LP、Bust 状态、女神规则槽与手牌/技巧/灵魂统计）、**聊天与日志**（实时中文事件日志与聊天框）。
-4. **掉线重连**：默认 `AutoReconnect=1`，客机掉线后自动重连并由房主推送当前全量快照，不会重复扣费/重置 FairPvP；也可在面板点击「立即重连」。
+   - 面板包含三个分页：**联机大厅**（房间成员列表：本机昵称/角色与对手昵称/连接延迟、模式/IP/端口/昵称、FairPvP、存档隔离模式与目录、液态玻璃参数、自动重连 / 立即重连）、**对局监控**（双方金币、酒精度/上限、TP、LP、Bust 状态、女神规则槽与手牌/技巧/灵魂统计）、**聊天与日志**（实时中文事件日志与聊天框）。
+5. **掉线重连**：默认 `AutoReconnect=1`，客机掉线后自动重连并由房主推送当前全量快照，不会重复扣费/重置 FairPvP；也可在面板点击「立即重连」。
 
 ---
 
 ## 存档与成就安全说明
 
-- 默认 `SaveMode=redirect`：联机期间游戏对 `Saved\SaveGames\` 的全部读写/枚举/删除会被透明重定向到独立目录 `Saved\SaveGames_MP\`，单机 `Saved\SaveGames\` **保持完全不动**。
+- 默认 `SaveMode=redirect`：联机期间游戏对真实存档目录 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\`（`GameData.sav` / `SystemData.sav`）及 `Saved\SaveGames\` 的读写/枚举/删除会被透明重定向到独立目录 `SaveGames_MP\`，单机原版存档 **保持完全不动**；主菜单/未开启联机时存档隔离完全不启用。
 - 如希望联机完全不落盘：将 `pukey_mp.ini` 中 `SaveMode` 改为 `block`。
 - 联机模式默认开启 `SaveGuard=1`，同时禁用 Steam 成就触发并保存/恢复内存进度。
-- **尽管如此，Pre-Alpha 阶段仍强烈建议手动备份 `Saved\SaveGames\` 及 Steam 云存档，并在测试存档中体验。**
+- **尽管如此，Pre-Alpha 阶段仍强烈建议手动备份 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\` 与 Steam 云存档，并在测试存档中体验。**
 
 ---
 
