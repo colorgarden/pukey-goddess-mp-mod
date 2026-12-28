@@ -67,8 +67,9 @@ std::string TcpPeer::status_summary() const {
         std::snprintf(buf, sizeof(buf), "[%s] %s <-> %s (RTT %ums)",
                       r, s, pn.empty() ? "Peer" : pn.c_str(), rtt_ms_.load());
     } else {
+        const char* display_host = (rv == Role::Host) ? "0.0.0.0" : host.c_str();
         std::snprintf(buf, sizeof(buf), "[%s] %s (%s:%u)",
-                      r, s, host.c_str(), static_cast<unsigned>(port));
+                      r, s, display_host, static_cast<unsigned>(port));
     }
     return buf;
 }
