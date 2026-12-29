@@ -14,7 +14,7 @@
 
 ## 项目简介
 
-基于 **自定义 TCP 二进制协议（PGMP v2）** 的《酒鬼女神的酒诡》（Steam AppID `4150720`，UE 5.8）联机 Mod。通过 `version.dll` 代理注入（Linux Steam + Proton 使用 `WINEDLLOVERRIDES="version=n,b" %command%`，Windows 原生自动加载），支持双人联机并覆盖以下核心系统：
+基于 **自定义 TCP 二进制协议（PGMP v2 基础同步 + PGMP v3 完整 PvP）** 的《酒鬼女神的酒诡》（Steam AppID `4150720`，UE 5.8）联机 Mod。通过 `version.dll` 代理注入（Linux Steam + Proton 使用 `WINEDLLOVERRIDES="version=n,b" %command%`，Windows 原生自动加载），支持双人联机并覆盖以下核心系统：
 
 - **卡牌 / 饮品牌库 / 手牌 / 技巧卡 / 酒杯系统**：牌库顺序、手牌增删、出杯、Ban/Bless、技巧卡栏与等级、封印/盖牌、技巧使用与取消、洗杯、先后手与远程 PvP 选杯同步。
 - **金钱 / 硬币与 FairPvP 经济系统**：金币余额与倍率同步、规则费用支付合并事务、公平 PvP 开局统一初始金币与倍率。
@@ -26,6 +26,17 @@
   2. **成就隔离**：联机期间临时修补 `Achievement_IsDisabled`，屏蔽 Steam 成就误触发，退出联机后精确还原。
   3. **内存进度沙盒**：联机前一次性快照 15 项进度标量与两组 `0x68` 字节灵魂修正值，退出联机后原样恢复。
 - **掉线重连**：自动重连（`AutoReconnect=1`）与界面「立即重连」按钮；房主持久监听并自动下发全量状态快照。
+- **PGMP v3 完整自定义 PvP**：
+  - **房主权威确定性内核 `DuelCore`**：内置 12 种地狱之酒、10+2 张酒诡/状态卡、16 条梵诡规则与分流域 RNG（出杯/洗杯/硬币/抽牌/规则候选/随机目标/判定骰各自独立流，保证双端确定性一致）。
+  - **两种房间可选模式**：
+    - **模式 A（对称完整资源 PvP）**：双方拥有对等的玩家套牌/手牌/金币与完整操作权，各自选杯保密。
+    - **模式 B（主机玩玩家 / 客机玩梵）**：主机操作玩家手牌、酒组与规则提案；客机作为梵负责选杯，并可用自己的梵金币池主动施放梵诡规则（`PaidFamRuleCast`），费用按 `规则费用 × coin_used_mult` 立即扣除，**被房主改掉/重抽也不返还**；且**仅房主可改酒组**。
+    - 两种模式均**无 LP**，爆杯或平局后返回大厅，不写剧情/成就/进度。
+  - **FairPvP 房间自定义开局**：可配置金币、梵金币池、玩家等级、最大醉酒度、手牌上限、初始手牌数、可解锁酒/卡以及 1–4 阶卡牌技能等级；支持默认/经典/全解锁预设与房间设置哈希校验。
+  - **探索大厅门禁与邀请**：仅房主在 SearchMode 空闲大厅时允许客机连接；房主拒绝非空闲状态连接，客机自动 `OpenLevel` 进入房主地图；访客大厅交互（门/灵魂/兔子/钥匙/原生开局等）全部围栏；远端以 2D Fam PaperFlipbook 渲染，带座位染色与名牌，且不覆盖 `MainGameSubsystem+0xB8`（Bartender）/ `SearchModeSubsystem+0x60`（SearchModePlayer）；准星对准远端按 **E** 发送邀请，对方按 **E** 或 **Enter** 接受，不与原生交互重复触发。
+  - **断线暂停与精确重连**：对局中掉线进入暂停帧，按 slot 绑定的 128 位 `resume_token` 精确恢复快照与待决决策/RNG 游标；错误 token 或错误座位被拒绝；房主掉线安全回退大厅/菜单，可重新邀请。
+  - **F8 面板与 HUD**：F8 面板新增 **「PvP房间与规则」** 页签（内含房间设置/FairPvP、本地预览与「PvP 对战邀请」窗口）与独立中文对战 HUD，不显示 LP 或对方私密手牌。
+  - 详细规则与行为契约见 [`docs/pvp/rule-mapping.md`](docs/pvp/rule-mapping.md)、[`docs/pvp/mode-b-behavior.md`](docs/pvp/mode-b-behavior.md)、[`docs/pvp/native-stage-contract.md`](docs/pvp/native-stage-contract.md)；发布前验证见 [`docs/pvp/release-checklist.md`](docs/pvp/release-checklist.md)。
 - **简体中文 Dear ImGui 液态玻璃悬浮窗**：支持 DirectX 11 与 DirectX 12，自动加载系统微软雅黑 / 黑体 / 宋体等 CJK 字体，内置 **液态玻璃（Liquid Glass）** 实时模糊、折射、7 波段色散与高光效果，并可在面板内实时调节；窗口支持像桌面窗口一样自由拖拽、边缘缩放与折叠，尺寸位置保存在游戏目录 `pukey_imgui.ini`；若 DXGI 未在 6 秒内捕获，自动降级为简体中文 Unicode Win32 悬浮窗。
 - **一键安装器**：Linux（Python，自动扫描 Steam 库并写入 `localconfig.vdf` 启动参数）与 Windows（原生 PowerShell / BAT，免 Python）。
 
@@ -110,8 +121,9 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
 4. **面板快捷键与窗口**：
    - **`F8`**：显示 / 隐藏中文 ImGui 液态玻璃悬浮窗（折叠时为角落迷你胶囊，可随时展开）；悬浮窗可像桌面窗口一样拖拽、拖动边缘缩放与折叠，尺寸位置自动保存至 `pukey_imgui.ini`。
    - **`F9`**：强制全量状态重同步（房主下发 `FullStateSnapshot`）。
-   - 面板包含三个分页：**联机大厅**（房间成员列表：本机昵称/角色与对手昵称/连接延迟、模式/IP/端口/昵称、FairPvP、存档隔离模式与目录、液态玻璃参数、自动重连 / 立即重连）、**对局监控**（双方金币、酒精度/上限、TP、LP、Bust 状态、女神规则槽与手牌/技巧/灵魂统计）、**聊天与日志**（实时中文事件日志与聊天框）。
-5. **掉线重连**：默认 `AutoReconnect=1`，客机掉线后自动重连并由房主推送当前全量快照，不会重复扣费/重置 FairPvP；也可在面板点击「立即重连」。
+   - 面板包含四个分页：**联机大厅**（房间成员列表：本机昵称/角色与对手昵称/连接延迟、模式/IP/端口/昵称、FairPvP、存档隔离模式与目录、液态玻璃参数、自动重连 / 立即重连）、**对局监控**（双方金币、酒精度/上限、TP、LP、Bust 状态、女神规则槽与手牌/技巧/灵魂统计）、**聊天与日志**（实时中文事件日志与聊天框）、**PvP房间与规则**（PvP 模式选择、FairPvP 自定义预设与各项参数、房间设置摘要与邀请设置，客机只读显示房主下发的设置）；对局期间另行叠加中文 **PvP 对战 HUD**。
+5. **PvP 流程**：房主进入 3D 场景后打开 F8，「PvP房间与规则」中选择 **模式 A（对称完整资源 PvP）** 或 **模式 B（主机玩玩家 / 客机玩梵）** 并配置 FairPvP；双方各自进入 SearchMode 空闲大厅后，用准星对准远端人物按 **E** 发出邀请，对方按 **E** 或 **Enter** 接受；客机自动进入房主地图并锁定房间设置。对局中掉线会进入暂停帧并凭 `resume_token` 精确恢复；爆杯/平局后返回大厅，可重新邀请再战。
+6. **掉线重连**：默认 `AutoReconnect=1`，客机掉线后自动重连并由房主推送当前全量快照，不会重复扣费/重置 FairPvP；也可在面板点击「立即重连」。
 
 ---
 
@@ -124,14 +136,16 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
 
 ---
 
-## 自定义 TCP 协议（PGMP v2）概览
+## 自定义 TCP 协议（PGMP v2 基础 + PGMP v3 PvP）概览
 
 - 端口默认 `27420/TCP`，支持局域网、ZeroTier/Tailscale 虚拟局域网或端口转发。
 - 帧格式（小端）：
   `[FrameHeader: 16B = magic(0x504D4750) + version(2) + msg_type(2) + seq(4) + payload_len(4)] + [Payload] + [CRC32: 4B]`
-- 握手 `Hello / HelloAck` 校验协议版本 `2` 与游戏构建签名 `0x58902052`（同时校验 PE 时间戳与镜像大小）；拒绝 v1 与不匹配版本。
-- 支持消息族：`Hello/HelloAck/Ping/Pong/MatchStart/FullStateSnapshot/ResyncRequest/DeckSync/BoardSync/CoinFlip/GlassSelect/DrinkPlayed/DeckMutation/CardInventorySync/TrickUsed/TrickCanceled/CardStateSync/CoinSync/RuleStateSync/StatusSync/AlcoholFullSync/SoulSync/Chat/Disconnect`。
+- 握手 `Hello / HelloAck` 校验协议版本与游戏构建签名 `0x58902052`（同时校验 PE 时间戳与镜像大小）；拒绝 v1、错配版本与不匹配构建。
+- **PGMP v2** 消息族：`Hello/HelloAck/Ping/Pong/MatchStart/FullStateSnapshot/ResyncRequest/DeckSync/BoardSync/CoinFlip/GlassSelect/DrinkPlayed/DeckMutation/CardInventorySync/TrickUsed/TrickCanceled/CardStateSync/CoinSync/RuleStateSync/StatusSync/AlcoholFullSync/SoulSync/Chat/Disconnect`。
+- **PGMP v3**（`src/pgmpx/`）扩展：房间设置 `RoomSettingsV3`（模式、FairPvP 哈希/修订、邀请超时与瞄准距离）、邀请 `InviteOfferV3/InviteResponseV3`、大厅 `LobbyReadyV3`、握手 `HelloV3`（携带 slot 绑定 `resume_token`）、`StateAckV3`、`ReturnToLobbyV3`、快照分片与拒绝原因 `RejectReasonV3`；v2 帧在 v3 解码器中以 `VersionMismatch` 快速失败，不支持降级。
 - 房主权威快照 + 双向事件同步 + `EventDeduplicator` 去重 + 序列号/版本校验；CRC32 与 `WSAStartup` 均线程安全一次初始化；支持 20 次以上连续断线重连（房主单次绑定持久监听，无端口空窗）。
+- PvP 对局由房主权威 `DuelCore` 驱动，快照采用哈希/版本校验与分片传输；客机决策经输入围栏提交，断线重连按 `resume_token` 恢复精确快照与待决决策。
 
 ---
 
@@ -150,11 +164,24 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
 │   ├── liquid_glass.*       # Liquid Glass DX11/DX12 HLSL 移植
 │   ├── imgui_overlay.* / ui_window.*  # 中文 ImGui 悬浮窗 + Unicode Win32 兜底
 │   ├── game_hooks.* / proxy_version.cpp / config.hpp / version.def
+│   ├── pgmpx/               # PGMP v3 传输无关线层、V3 消息与分片会话
+│   │   └── wire.* / messages.* / session.*
+│   └── pvp/                 # PGMP v3 PvP 核心：DuelCore、规则/卡牌/饮料、模式 A/B、
+│       │                    # FairPvP、房间/邀请、大厅门禁与传送、2D Fam 远端立绘、
+│       │                    # 输入围栏、掉线暂停/重连、HUD
+│       └── catalog_data.inc # 由 content/pvp/*.csv 生成（勿手改）
+├── content/pvp/             # PvP 数据目录（drinks/cards/rules/rules_mode_a CSV）
+├── docs/pvp/                # PvP 契约文档与发布前检查清单
+│   ├── native-stage-contract.md
+│   ├── rule-mapping.md
+│   ├── mode-b-behavior.md
+│   └── release-checklist.md
 ├── third_party/
 │   ├── imgui/               # Dear ImGui v1.91.8 (MIT)
 │   └── imgui-liquid-glass/  # SoyBeanMilkx/imgui-liquid-glass 参考源码 (MIT)
 ├── installer/               # Linux / Windows 一键安装卸载器
 ├── tools/                   # verify_prologues / mock_peer / relay_server / scenario_runner
+│   └── gen_pvp_catalog.py   # 由 content/pvp CSV 生成 catalog_data.inc（支持 --check）
 ├── tests/                   # C++ 单元/场景测试 + Python 安装器测试
 ├── build.sh                 # 一键构建（Linux 原生工具 + Zig Windows x64 version.dll）
 └── README.md
@@ -170,13 +197,17 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
 # 完整构建（生成 Windows x64 version.dll / pukey-mp-peer.exe + Linux 工具 + 全部测试）
 bash build.sh
 
-# 运行全部 C++ 测试（15 个套件）
+# 运行全部 C++ 套件（当前注册 28 个套件，含 PvP 核心/模式 B/房间/大厅/立绘等）
 ./build/pgmp_tests --suite all
 
 # 运行 S1–S4 端到端场景（真实环回 TCP 同步、20 次重连、存档隔离、并发与序言 fail-closed）
+# 与 pgmp_tests 合计 29 个 C++ 测试入口
 ./build/pgmp_scenarios --scenario all
 
-# 针对本机真实游戏主程序校验 36 处序言与 PE 头
+# 校验 content/pvp/*.csv 生成的 PvP 目录产物无漂移
+python3 tools/gen_pvp_catalog.py --check
+
+# 针对本机真实游戏主程序校验 PE 头与全部关键函数序言
 ./build/verify_prologues "/path/to/PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe"
 
 # 内存/未定义行为与数据竞争检查
@@ -187,11 +218,13 @@ SANITIZER=thread bash build.sh
 python3 -m unittest tests/test_installer.py -v
 ```
 
+完整的发布前自动门禁与 Windows/Proton 双实例实机手动 QA 矩阵见 [`docs/pvp/release-checklist.md`](docs/pvp/release-checklist.md)。
+
 ---
 
 ## 已知限制与免责声明
 
-- **Pre-Alpha**：真实 Windows 图形环境 / Steam Proton 双端完整对局尚未完成图形化实机回归；目前通过单元测试、模拟六系统环回 TCP 场景（S1–S4）、ASan/UBSan、TSan、真实游戏 PE/序言校验及 CLI 双端通信验证。
+- **Pre-Alpha**：PGMP v3 完整 PvP 逻辑已实现并通过 Linux 无头单元/场景测试（29 个 C++ 测试入口、ASan/UBSan、TSan、目录一致性校验、真实游戏 PE/序言校验与安装器测试），但**真实 Windows / Steam Proton 双实例图形化实机 QA 仍必须由用户执行**（DX11/DX12 液态玻璃 F8「PvP房间与规则」页签、SearchMode 大厅门禁与客机自动进图、2D Fam 远端立绘/染色/名牌及 `+0xB8`/`+0x60` 指针不被覆盖、准星 E/Enter 邀请不重复触发原生交互、模式 A/B 完整对局、掉线暂停与 `resume_token` 重连、以及真实 `GameData.sav` / `SystemData.sav` 前后 SHA256 零污染）。Linux 无头测试无法验证图形渲染、真实键鼠输入捕获与真实关卡传送，执行清单见 [`docs/pvp/release-checklist.md`](docs/pvp/release-checklist.md)。
 - 仅适配当前提取的 UE 5.8 `CL-58902052` 游戏版本；游戏更新后需重新逆向更新偏移与序言清单（Fail-Closed 保护不会破坏原文件）。
 - 依赖系统 `D3DCOMPILER_47.dll`、`d3d12.dll`、`dwmapi.dll`（Windows 10/11 与 Proton 默认提供）。
 - 非官方 Mod，与游戏开发/发行方及 Valve 无关；使用即表示你已知悉 Pre-Alpha 风险并自行承担后果。
