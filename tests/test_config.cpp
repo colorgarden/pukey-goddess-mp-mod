@@ -289,6 +289,43 @@ void test_ui_snapshot_cache_read_isolation() {
     PGMP_ASSERT(ctx.main_game_sub() == bogus);
 }
 
+void test_parse_host_port() {
+    uint16_t port = 27420;
+    std::string host = "colorgarden.top:25565";
+    PGMP_ASSERT(parse_host_port(host, port));
+    PGMP_ASSERT_EQ(host, std::string("colorgarden.top"));
+    PGMP_ASSERT_EQ(port, uint16_t{25565});
+
+    host = "  colorgarden.top  ";
+    port = 25565;
+    PGMP_ASSERT(!parse_host_port(host, port));
+    PGMP_ASSERT_EQ(host, std::string("colorgarden.top"));
+    PGMP_ASSERT_EQ(port, uint16_t{25565});
+
+    host = "127.0.0.1";
+    port = 1234;
+    PGMP_ASSERT(!parse_host_port(host, port));
+    PGMP_ASSERT_EQ(host, std::string("127.0.0.1"));
+    PGMP_ASSERT_EQ(port, uint16_t{1234});
+
+    host = "[::1]:30000";
+    port = 1;
+    PGMP_ASSERT(parse_host_port(host, port));
+    PGMP_ASSERT_EQ(host, std::string("::1"));
+    PGMP_ASSERT_EQ(port, uint16_t{30000});
+
+    host = "::1";
+    port = 1234;
+    PGMP_ASSERT(!parse_host_port(host, port));
+    PGMP_ASSERT_EQ(host, std::string("::1"));
+    PGMP_ASSERT_EQ(port, uint16_t{1234});
+
+    host = "colorgarden.top:99999";
+    port = 1234;
+    PGMP_ASSERT(!parse_host_port(host, port));
+    PGMP_ASSERT_EQ(port, uint16_t{1234});
+}
+
 } // namespace
 
 void run_config_tests() {
@@ -296,5 +333,6 @@ void run_config_tests() {
     test_v1_migration_preserves_old_fields();
     test_save_mode_roundtrip_and_legacy_defaults();
     test_ui_snapshot_cache_read_isolation();
+    test_parse_host_port();
     std::printf("[PASS] config tests\n");
 }

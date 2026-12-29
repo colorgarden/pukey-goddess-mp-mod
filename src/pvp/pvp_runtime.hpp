@@ -66,6 +66,7 @@ public:
     bool send_lobby_invite(uint64_t now_ms);
     bool accept_lobby_invite(uint64_t now_ms);
     void set_sandbox_restore_callback(std::function<void()> cb);
+    void set_log_callback(std::function<void(const std::string&)> cb);
     bool should_block_native_interact() const;
 
     RoomModel& room_model();
@@ -152,6 +153,7 @@ private:
     void sync_client_stage_from_mirror_locked();
     std::string build_v3_status_text_locked() const;
     void handle_pending_ui_actions_locked();
+    void log_locked(const std::string& line) const;
 
     mutable std::mutex state_mtx_;
     mutable std::mutex frame_mtx_;
@@ -222,6 +224,10 @@ private:
     ResumeToken planned_resume_token_{};
     ResumeToken last_hello_resume_token_{};
     AvatarSpec remote_avatar_spec_{};
+    TravelState last_logged_travel_state_ = TravelState::Idle;
+    std::string last_logged_travel_error_;
+    bool presence_error_logged_ = false;
+    std::function<void(const std::string&)> log_callback_;
 
     // Deferred UI actions (set while holding state_mtx_ in render_imgui_pvp_tab).
     bool pending_v3_start_host_ = false;

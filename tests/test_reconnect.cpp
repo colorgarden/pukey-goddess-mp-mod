@@ -1178,6 +1178,59 @@ void test_match_completion_and_lobby_reinvite_gate() {
     run_scenario(GlassStrategy::BothHigh, 6, MatchOutcome::Draw);
 }
 
+void test_travel_same_map_skips_reload_and_accepts_short_names() {
+    {
+        FakeWorldBridge world;
+        world.current_map = "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame";
+        world.search_mode = false;
+        TravelCoordinator travel(world);
+        travel.set_timeout_ms(5000);
+        PGMP_ASSERT(travel.begin_travel(world.current_map, 1000));
+        PGMP_ASSERT_EQ(world.open_calls, uint64_t{0});
+        PGMP_ASSERT_EQ(travel.state(), TravelState::TravelRequested);
+        PGMP_ASSERT(!travel.tick(1100));
+        PGMP_ASSERT_EQ(world.open_calls, uint64_t{0});
+        PGMP_ASSERT_EQ(world.start_search_calls, uint64_t{1});
+        PGMP_ASSERT_EQ(travel.state(), TravelState::AwaitingWorldReady);
+        PGMP_ASSERT(travel.tick(1200));
+        PGMP_ASSERT_EQ(travel.state(), TravelState::Ready);
+        LobbyReadyV3 ready;
+        PGMP_ASSERT(travel.poll_ready(ready));
+        PGMP_ASSERT_EQ(ready.map_path,
+                       std::string("/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame"));
+    }
+    {
+        FakeWorldBridge world;
+        world.current_map = "LV_Sandbox_MainGame";
+        world.search_mode = true;
+        TravelCoordinator travel(world);
+        PGMP_ASSERT(travel.begin_travel(
+            "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame", 1000));
+        PGMP_ASSERT_EQ(world.open_calls, uint64_t{0});
+        PGMP_ASSERT(travel.tick(1100));
+        PGMP_ASSERT_EQ(travel.state(), TravelState::Ready);
+        PGMP_ASSERT_EQ(world.start_search_calls, uint64_t{0});
+    }
+    {
+        FakeWorldBridge world;
+        world.current_map = "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame";
+        world.main_game = true;
+        TravelCoordinator travel(world);
+        PGMP_ASSERT(travel.begin_travel(world.current_map, 1000));
+        PGMP_ASSERT_EQ(world.open_calls, uint64_t{1});
+        PGMP_ASSERT_EQ(travel.state(), TravelState::TravelRequested);
+    }
+    {
+        FakeWorldBridge world;
+        world.current_map = "Menu";
+        TravelCoordinator travel(world);
+        PGMP_ASSERT(travel.begin_travel(
+            "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame", 1000));
+        PGMP_ASSERT_EQ(world.open_calls, uint64_t{1});
+        PGMP_ASSERT_EQ(travel.state(), TravelState::TravelRequested);
+    }
+}
+
 } // namespace
 
 void run_reconnect_tests() {
@@ -1189,6 +1242,7 @@ void run_reconnect_tests() {
     test_host_drop_abort_returns_client_to_menu();
     test_unified_session_recovery_resume_token_binding();
     test_match_completion_and_lobby_reinvite_gate();
+    test_travel_same_map_skips_reload_and_accepts_short_names();
     std::printf("[PASS] reconnect recovery tests\n");
 }
 

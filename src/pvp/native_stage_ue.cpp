@@ -286,6 +286,10 @@ bool native_start_search(uintptr_t base) {
     if (!ue::is_valid_uobject(base, sms)) {
         return false;
     }
+    const void* active_player = ue::read_mem<void*>(sms, kSmsSearchModePlayerOffset);
+    if (ue::is_valid_uobject(base, active_player)) {
+        return true;
+    }
     using FnStart = void (*)(void*, bool, bool);
     auto start = resolve_fn<FnStart>(base, kRvaSearchModeStart);
     if (start == nullptr) {
@@ -749,7 +753,6 @@ bool NativeStageUe::is_in_main_game() const {
 
 bool NativeStageUe::request_open_level(const std::string& map_path) {
     last_requested_map_ = map_path;
-    current_map_ = map_path;
     in_search_mode_ = false;
     in_main_game_ = false;
 #ifdef _WIN32
@@ -757,8 +760,12 @@ bool NativeStageUe::request_open_level(const std::string& map_path) {
         if (!native_open_level(module_base_, map_path)) {
             return reject("request_open_level: native OpenLevel failed");
         }
+        current_map_.clear();
+        error_.clear();
+        return true;
     }
 #endif
+    current_map_ = map_path;
     error_.clear();
     return true;
 }

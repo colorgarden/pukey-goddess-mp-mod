@@ -1,6 +1,39 @@
 #include "travel_coordinator.hpp"
 
+#include <cctype>
+
 namespace pgmp::pvp {
+
+namespace {
+
+std::string normalized_map_name(const std::string& path) {
+    size_t begin = 0;
+    size_t end = path.size();
+    while (begin < end && std::isspace(static_cast<unsigned char>(path[begin]))) ++begin;
+    while (end > begin && std::isspace(static_cast<unsigned char>(path[end - 1]))) --end;
+    std::string name = path.substr(begin, end - begin);
+    const size_t slash = name.find_last_of('/');
+    if (slash != std::string::npos) {
+        name = name.substr(slash + 1);
+    }
+    const size_t dot = name.find('.');
+    if (dot != std::string::npos) {
+        name = name.substr(0, dot);
+    }
+    for (char& c : name) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return name;
+}
+
+bool same_map_path(const std::string& current, const std::string& advertised) {
+    if (current.empty() || advertised.empty()) return false;
+    const std::string lhs = normalized_map_name(current);
+    const std::string rhs = normalized_map_name(advertised);
+    return !lhs.empty() && lhs == rhs;
+}
+
+} // namespace
 
 TravelCoordinator::TravelCoordinator(IWorldBridge& bridge) : bridge_(bridge) {}
 
@@ -25,6 +58,10 @@ bool TravelCoordinator::begin_travel(const std::string& map_path, uint64_t now_m
     ready_pending_ = false;
     last_error_.clear();
 
+    const bool already_on_target_map = same_map_path(bridge_.current_map_path(), map_path);
+    if (already_on_target_map && !bridge_.is_in_main_game()) {
+        return true;
+    }
     if (!bridge_.request_open_level(map_path)) {
         return fail_internal("request_open_level failed for " + map_path);
     }
@@ -45,7 +82,7 @@ bool TravelCoordinator::tick(uint64_t now_ms) {
     }
 
     if (state_ == TravelState::TravelRequested || state_ == TravelState::LoadingMap) {
-        if (bridge_.current_map_path() != advertised_map_path_) {
+        if (!same_map_path(bridge_.current_map_path(), advertised_map_path_)) {
             state_ = TravelState::LoadingMap;
             return false;
         }
@@ -72,7 +109,7 @@ bool TravelCoordinator::tick(uint64_t now_ms) {
         fail_internal("entered main game instead of guest search mode");
         return false;
     }
-    if (bridge_.current_map_path() != advertised_map_path_) {
+    if (!same_map_path(bridge_.current_map_path(), advertised_map_path_)) {
         fail_internal("map changed after load: " + bridge_.current_map_path());
         return false;
     }

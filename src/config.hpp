@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -41,6 +42,47 @@ inline std::string trim_str(const std::string& s) {
 inline std::string lower_str(std::string s) {
     for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return s;
+}
+
+// Accepts "host", "host:port", "[ipv6]:port". When an explicit port is present
+// it overrides `port` and is stripped from `host`; otherwise host is unchanged.
+inline bool parse_host_port(std::string& host, uint16_t& port) {
+    std::string h = trim_str(host);
+    if (h.empty()) {
+        host.clear();
+        return false;
+    }
+    std::string port_text;
+    if (h.front() == '[') {
+        const size_t close = h.find(']');
+        if (close == std::string::npos) return false;
+        if (close + 1 >= h.size() || h[close + 1] != ':') {
+            host = h.substr(1, close - 1);
+            return false;
+        }
+        port_text = h.substr(close + 2);
+        h = h.substr(1, close - 1);
+    } else {
+        const size_t first = h.find(':');
+        if (first == std::string::npos || h.find(':', first + 1) != std::string::npos) {
+            host = h;
+            return false;
+        }
+        port_text = h.substr(first + 1);
+        h = h.substr(0, first);
+    }
+    if (h.empty() || port_text.empty()) {
+        host = h;
+        return false;
+    }
+    for (char c : port_text) {
+        if (!std::isdigit(static_cast<unsigned char>(c))) return false;
+    }
+    const long value = std::strtol(port_text.c_str(), nullptr, 10);
+    if (value < 1 || value > 65535) return false;
+    host = h;
+    port = static_cast<uint16_t>(value);
+    return true;
 }
 
 inline bool save_config_ini(const std::string& path, const ModConfig& cfg) {

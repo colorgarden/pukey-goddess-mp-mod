@@ -577,6 +577,8 @@ bool MultiplayerEngine::initialize(uintptr_t module_base, const std::string& mod
     pvp::PvpRuntime::instance().set_preset_file_path(
         join_mod_path(mod_dir_, "pukey_pvp_presets.ini"));
     pvp::PvpRuntime::instance().initialize(module_base_);
+    pvp::PvpRuntime::instance().set_log_callback(
+        [this](const std::string& line) { push_log(line); });
 
     if (loaded.save_guard) {
         SaveIsolation::instance().set_mode(loaded.save_mode);
@@ -619,6 +621,7 @@ void MultiplayerEngine::shutdown() {
     economy_.set_transport(nullptr);
     rules_.set_transport(nullptr);
     status_.clear_pending();
+    pvp::PvpRuntime::instance().set_log_callback(nullptr);
     pvp::PvpRuntime::instance().shutdown();
     SaveIsolation::instance().disable_protection(module_base_);
     save_guard_active_.store(false);
@@ -748,7 +751,11 @@ bool MultiplayerEngine::apply_and_start_network(const ModConfig& new_cfg) {
     return true;
 }
 
-bool MultiplayerEngine::apply_and_start_pvp_v3(const ModConfig& new_cfg) {
+bool MultiplayerEngine::apply_and_start_pvp_v3(ModConfig new_cfg) {
+    if (new_cfg.net.role == Role::Client) {
+        new_cfg.net.host = trim_str(new_cfg.net.host);
+        (void)parse_host_port(new_cfg.net.host, new_cfg.net.port);
+    }
     std::unique_lock<std::mutex> life(lifecycle_mtx_);
     {
         std::lock_guard<std::mutex> lock(cfg_mtx_);

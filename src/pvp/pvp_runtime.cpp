@@ -1,6 +1,7 @@
 // allow: SIZE_OK — single runtime bridge uniting the PGMP v3 PvP stack
 #include "pvp_runtime.hpp"
 
+#include "../config.hpp"
 #include "duel_hud.hpp"
 #include "room_ui.hpp"
 
@@ -137,6 +138,44 @@ uint32_t parse_match_id_number(const std::string& raw) {
     return 0;
 }
 
+const char* travel_state_label(TravelState state) {
+    switch (state) {
+        case TravelState::Idle:
+            return "Idle";
+        case TravelState::TravelRequested:
+            return "TravelRequested";
+        case TravelState::LoadingMap:
+            return "LoadingMap";
+        case TravelState::AwaitingWorldReady:
+            return "AwaitingWorldReady";
+        case TravelState::Ready:
+            return "Ready";
+        case TravelState::Failed:
+            return "Failed";
+    }
+    return "Unknown";
+}
+
+const char* reject_reason_label(pgmp::v3::RejectReasonV3 reason) {
+    switch (reason) {
+        case pgmp::v3::RejectReasonV3::None:
+            return "None";
+        case pgmp::v3::RejectReasonV3::VersionMismatch:
+            return "VersionMismatch";
+        case pgmp::v3::RejectReasonV3::BuildMismatch:
+            return "BuildMismatch";
+        case pgmp::v3::RejectReasonV3::MissingCapability:
+            return "MissingCapability";
+        case pgmp::v3::RejectReasonV3::HostNotInLobby:
+            return "HostNotInLobby";
+        case pgmp::v3::RejectReasonV3::RoomFull:
+            return "RoomFull";
+        case pgmp::v3::RejectReasonV3::InvalidResumeToken:
+            return "InvalidResumeToken";
+    }
+    return "Unknown";
+}
+
 } // namespace
 
 PvpRuntime& PvpRuntime::instance() {
@@ -194,6 +233,9 @@ void PvpRuntime::reset_state_locked() {
     last_heartbeat_sent_ms_ = 0;
     last_hello_resume_token_.fill(0);
     remote_avatar_spec_ = AvatarSpec{};
+    last_logged_travel_state_ = TravelState::Idle;
+    last_logged_travel_error_.clear();
+    presence_error_logged_ = false;
     pending_v3_start_host_ = false;
     pending_v3_start_client_ = false;
     pending_v3_stop_ = false;
@@ -529,6 +571,9 @@ void PvpRuntime::stop_v3_locked() {
     last_sent_settings_revision_ = 0;
     last_sent_profile_hash_ = 0;
     last_hello_resume_token_.fill(0);
+    last_logged_travel_state_ = TravelState::Idle;
+    last_logged_travel_error_.clear();
+    presence_error_logged_ = false;
 
     stage_director_.teardown();
     input_router_.reset();
@@ -569,6 +614,8 @@ bool PvpRuntime::start_host_v3_locked(uint16_t port, const std::string& player_n
     NativeSocket listen_sock = kInvalidSocket;
     std::string error;
     if (!bind_and_listen_tcp(port, listen_sock, &error)) {
+        log_locked("[PVP] v3 host listen failed on 0.0.0.0:" + std::to_string(port) +
+                   (error.empty() ? std::string() : " (" + error + ")"));
         return false;
     }
     listen_socket_ = listen_sock;
@@ -576,9 +623,11 @@ bool PvpRuntime::start_host_v3_locked(uint16_t port, const std::string& player_n
     if (bound == 0) {
         close_native_socket(listen_socket_);
         listen_socket_ = kInvalidSocket;
+        log_locked("[PVP] v3 host listen failed: cannot query bound port");
         return false;
     }
     bound_port_ = bound;
+    log_locked("[PVP] v3 host listening on 0.0.0.0:" + std::to_string(bound));
     v3_host_mode_ = true;
     v3_client_mode_ = false;
     v3_running_ = true;
@@ -605,6 +654,9 @@ bool PvpRuntime::start_client_v3_locked(const std::string& host_ip, uint16_t por
     if (!initialized_) {
         (void)initialize_locked(0);
     }
+    std::string target_host = trim_str(host_ip);
+    uint16_t target_port = port;
+    (void)parse_host_port(target_host, target_port);
     const bool resuming =
         client_recovery_ && client_recovery_->has_resume_token() && match_session_active_ &&
         (client_recovery_->phase() == RecoveryPhase::MatchActive ||
@@ -639,10 +691,15 @@ bool PvpRuntime::start_client_v3_locked(const std::string& host_ip, uint16_t por
 
     std::atomic<bool> running{true};
     std::string error;
-    NativeSocket sock = connect_tcp(host_ip, port, 2000, running, &error);
+    NativeSocket sock = connect_tcp(target_host, target_port, 2000, running, &error);
     if (sock == kInvalidSocket) {
+        log_locked("[PVP] v3 client connect failed " + target_host + ":" +
+                   std::to_string(target_port) +
+                   (error.empty() ? std::string() : " (" + error + ")"));
         return false;
     }
+    log_locked("[PVP] v3 client TCP connected to " + target_host + ":" +
+               std::to_string(target_port) + ", handshaking...");
     client_socket_ = sock;
     transport_ = std::make_unique<pgmp::v3::SocketByteTransport>(sock);
     session_ = std::make_unique<pgmp::v3::SessionV3>(std::move(cfg), transport_.get());
@@ -660,8 +717,8 @@ bool PvpRuntime::start_client_v3_locked(const std::string& host_ip, uint16_t por
     peer_connected_ = true;
     handshake_completed_ = false;
     v3_resuming_connection_ = resuming;
-    host_ip_ = host_ip;
-    host_port_ = port;
+    host_ip_ = target_host;
+    host_port_ = target_port;
     player_name_ = player_name;
     last_recv_ms_ = last_now_ms_;
     last_heartbeat_sent_ms_ = last_now_ms_;
@@ -793,6 +850,15 @@ std::string PvpRuntime::build_v3_status_text_locked() const {
             text += " 阶段=";
             text += recovery_phase_label(client_recovery_->phase());
         }
+        if (world_link_) {
+            const TravelState travel_state = world_link_->travel().state();
+            text += " 传送=";
+            text += travel_state_label(travel_state);
+            if (travel_state == TravelState::Failed &&
+                !world_link_->travel().last_error().empty()) {
+                text += "(" + world_link_->travel().last_error() + ")";
+            }
+        }
     }
     if (mirror_ && mirror_->has_state()) {
         text += " rev=" + std::to_string(mirror_->revision());
@@ -906,6 +972,10 @@ void PvpRuntime::on_v3_handshake_active_locked(uint64_t now_ms) {
     handshake_completed_ = true;
     last_recv_ms_ = now_ms;
     last_heartbeat_sent_ms_ = now_ms;
+    const std::string peer_name = session_ ? session_->peer_name() : std::string();
+    log_locked(std::string("[PVP] v3 handshake active (") +
+               (v3_host_mode_ ? "host" : "client") + "), peer=" +
+               (peer_name.empty() ? std::string("?") : peer_name));
     if (v3_host_mode_) {
         if (v3_resuming_connection_) {
             v3_resuming_connection_ = false;
@@ -917,6 +987,9 @@ void PvpRuntime::on_v3_handshake_active_locked(uint64_t now_ms) {
                 world_link_->set_remote_lobby_ready(false);
             }
             send_lobby_enter_locked(now_ms);
+            log_locked("[PVP] host sent LobbyEnter map=" +
+                       (lobby_map_path_.empty() ? std::string(kDefaultLobbyMapPath)
+                                                : lobby_map_path_));
             send_avatar_state_locked();
         }
     } else {
@@ -936,11 +1009,15 @@ void PvpRuntime::on_v3_handshake_active_locked(uint64_t now_ms) {
                 last_hello_resume_token_ = ack.resume_token;
             }
         }
+        log_locked("[PVP] v3 client handshake complete, waiting for host LobbyEnter");
         send_avatar_state_locked();
     }
 }
 
 void PvpRuntime::handle_v3_handshake_rejected_locked() {
+    const pgmp::v3::RejectReasonV3 reason =
+        session_ ? session_->reject_reason() : pgmp::v3::RejectReasonV3::None;
+    log_locked(std::string("[PVP] v3 handshake rejected: ") + reject_reason_label(reason));
     close_v3_peer_socket_locked();
     if (is_host_) {
         if (host_recovery_ && host_recovery_->phase() == RecoveryPhase::AwaitingReconnectAck) {
@@ -960,11 +1037,16 @@ void PvpRuntime::handle_v3_handshake_rejected_locked() {
 void PvpRuntime::handle_v3_session_closed_locked(uint64_t now_ms) {
     (void)now_ms;
     const bool was_connected = handshake_completed_ || peer_connected_;
+    const int close_reason = session_ ? static_cast<int>(session_->close_reason()) : 0;
+    const std::string peer_name = session_ ? session_->peer_name() : std::string();
     close_v3_peer_socket_locked();
     if (!was_connected) {
         discard_v3_outbound_locked();
         return;
     }
+    log_locked("[PVP] v3 session closed, peer=" +
+               (peer_name.empty() ? std::string("?") : peer_name) +
+               ", reason=" + std::to_string(close_reason));
     if (is_host_) {
         if (host_recovery_ &&
             (host_recovery_->phase() == RecoveryPhase::MatchActive ||
@@ -1158,9 +1240,13 @@ void PvpRuntime::on_v3_message_locked(pgmp::v3::MsgTypeV3 type,
             if (world_link_) {
                 const std::string map_path =
                     msg.map_path.empty() ? std::string(kDefaultLobbyMapPath) : msg.map_path;
-                (void)world_link_->begin_client_travel(map_path, last_now_ms_);
+                const bool begun = world_link_->begin_client_travel(map_path, last_now_ms_);
                 world_link_->set_client_guest_lobby(true);
                 input_router_.reset();
+                log_locked("[PVP] client received LobbyEnter map=" + map_path +
+                           (begun ? std::string(" (travel begun)")
+                                  : std::string(" (travel begin failed: ") +
+                                        world_link_->travel().last_error() + ")"));
             }
             return;
         }
@@ -1175,6 +1261,8 @@ void PvpRuntime::on_v3_message_locked(pgmp::v3::MsgTypeV3 type,
             if (world_link_) {
                 world_link_->set_remote_lobby_ready(true);
             }
+            log_locked("[PVP] host received LobbyReady from client map=" + msg.map_path +
+                       ", invites enabled");
             return;
         }
         case pgmp::v3::MsgTypeV3::PresenceBatch: {
@@ -1188,8 +1276,17 @@ void PvpRuntime::on_v3_message_locked(pgmp::v3::MsgTypeV3 type,
                 remote_avatar_spec_.tint_rgba =
                     is_host_ ? kClientTintRgba : kHostTintRgba;
             }
-            (void)world_link_->ingest_presence(msg, world_link_->travel_generation(),
-                                              remote_avatar_spec_);
+            const bool ingested = world_link_->ingest_presence(
+                msg, world_link_->travel_generation(), remote_avatar_spec_);
+            const bool avatar_allowed =
+                is_host_ || world_link_->travel().state() == TravelState::Ready;
+            if (!ingested && avatar_allowed && !presence_error_logged_) {
+                const std::string& avatar_err = native_stage_ue_.last_error();
+                if (!avatar_err.empty()) {
+                    log_locked("[PVP] remote avatar spawn/update failed: " + avatar_err);
+                    presence_error_logged_ = true;
+                }
+            }
             return;
         }
         case pgmp::v3::MsgTypeV3::AvatarState: {
@@ -1438,6 +1535,17 @@ void PvpRuntime::tick_v3_client_travel_locked(uint64_t now_ms) {
         session_->state() == pgmp::v3::SessionStateV3::Active && handshake_completed_) {
         queue_runtime_message_locked(pgmp::v3::MsgTypeV3::LobbyReady,
                                      pgmp::v3::encode_payload(ready));
+        log_locked("[PVP] client travel ready, sent LobbyReady map=" + ready.map_path);
+    }
+    const TravelState after_state = world_link_->travel().state();
+    const std::string& err = world_link_->travel().last_error();
+    if (after_state != last_logged_travel_state_ || err != last_logged_travel_error_) {
+        log_locked(std::string("[PVP] client travel state=") +
+                   travel_state_label(after_state) + " map=" +
+                   world_link_->travel().advertised_map_path() +
+                   (err.empty() ? std::string() : " err=" + err));
+        last_logged_travel_state_ = after_state;
+        last_logged_travel_error_ = err;
     }
 }
 
@@ -1457,11 +1565,15 @@ void PvpRuntime::tick_v3_heartbeats_locked(uint64_t now_ms) {
         !handshake_completed_) {
         return;
     }
-    if (v3_client_mode_ && match_session_active_ && client_recovery_) {
-        if (now_ms > last_recv_ms_ + kDefaultHeartbeatTimeoutMs &&
+    if (now_ms > last_recv_ms_ + kDefaultHeartbeatTimeoutMs) {
+        if (v3_client_mode_ && match_session_active_ && client_recovery_ &&
             client_recovery_->phase() == RecoveryPhase::MatchActive) {
             client_recovery_->on_transport_lost();
             sync_client_stage_from_mirror_locked();
+        } else if (!match_session_active_) {
+            log_locked("[PVP] v3 heartbeat timeout, closing idle-lobby session");
+            handle_v3_session_closed_locked(now_ms);
+            return;
         }
     }
     if (now_ms >= last_heartbeat_sent_ms_ + kHeartbeatIntervalMs) {
@@ -1802,6 +1914,17 @@ void PvpRuntime::set_sandbox_restore_callback(std::function<void()> cb) {
                 cb_copy();
             }
         });
+    }
+}
+
+void PvpRuntime::set_log_callback(std::function<void(const std::string&)> cb) {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    log_callback_ = std::move(cb);
+}
+
+void PvpRuntime::log_locked(const std::string& line) const {
+    if (log_callback_) {
+        log_callback_(line);
     }
 }
 
