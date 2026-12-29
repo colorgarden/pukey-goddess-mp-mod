@@ -128,7 +128,9 @@ void run_pvp_runtime_tests() {
     PGMP_ASSERT(host_rt.initialize(0));
     PGMP_ASSERT(client_rt.initialize(0));
 
-    const std::string lobby_map = pgmp::pvp::test::lobby_map_path();
+    const std::string lobby_map = "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame";
+    host_rt.configure_defaults("Hostess", "0.0.0.0", 25565);
+    client_rt.configure_defaults("Drinker", "127.0.0.1", 25565);
     const FairProfile profile = make_test_profile(
         11, 999, 999, {50u}, {1u, 2u, 3u}, 5, 10);
     PGMP_ASSERT(validate_fair_profile(profile));

@@ -358,7 +358,7 @@ void apply_theme() {
 
 void load_cjk_font(ImGuiIO& io) {
     ImFontGlyphRangesBuilder builder;
-    builder.AddRanges(io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    builder.AddRanges(io.Fonts->GetGlyphRangesChineseFull());
     for (const char* text : kUiTexts) builder.AddText(text);
     builder.AddText(kExtraUiGlyphs);
     g_glyph_ranges.clear();

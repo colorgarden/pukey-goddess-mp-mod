@@ -40,6 +40,9 @@ public:
 
     void set_role(bool is_host);
     bool is_host() const;
+    void configure_defaults(const std::string& player_name,
+                            const std::string& host_ip,
+                            uint16_t port);
 
     // PGMP v3 real loopback/LAN TCP session owned by this runtime.
     bool start_host_v3(uint16_t port, const std::string& player_name,

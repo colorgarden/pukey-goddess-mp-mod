@@ -44,8 +44,10 @@ constexpr uint64_t kPreviewSeed = 0xC0FFEEULL;
 constexpr uint32_t kPlannedMatchId = 1u;
 constexpr uint64_t kPlannedMatchSeed = 1ull;
 constexpr uint64_t kResumeSalt = 0x5A17C0DE12345678ull;
-constexpr const char* kDefaultLobbyMapPath = "/Game/Bacchus/Maps/L_SearchMode";
-constexpr const char* kDefaultDuelMapPath = "/Game/Maps/DuelArena";
+constexpr const char* kDefaultLobbyMapPath =
+    "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame";
+constexpr const char* kDefaultDuelMapPath =
+    "/Game/Bacchus/Maps/Sandbox/MainGame/LV_Sandbox_MainGame";
 constexpr uint64_t kHeartbeatIntervalMs = 250;
 
 uint16_t bound_port_of(NativeSocket sock) {
@@ -147,6 +149,7 @@ PvpRuntime::PvpRuntime()
     input_router_.attach_fence(&stage_director_.fence());
     std::snprintf(ui_host_ip_, sizeof(ui_host_ip_), "%s", "127.0.0.1");
     std::snprintf(ui_player_name_, sizeof(ui_player_name_), "%s", "Player");
+    ui_port_ = 27420;
     lobby_map_path_ = kDefaultLobbyMapPath;
     planned_resume_token_ =
         generate_resume_token(kPlannedMatchId, 1u, SeatId::Client, kResumeSalt);
@@ -311,6 +314,21 @@ void PvpRuntime::set_role(bool is_host) {
 bool PvpRuntime::is_host() const {
     std::lock_guard<std::mutex> lock(state_mtx_);
     return is_host_;
+}
+
+void PvpRuntime::configure_defaults(const std::string& player_name,
+                                    const std::string& host_ip,
+                                    uint16_t port) {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    if (!player_name.empty()) {
+        std::snprintf(ui_player_name_, sizeof(ui_player_name_), "%s", player_name.c_str());
+    }
+    if (!host_ip.empty() && host_ip != "0.0.0.0") {
+        std::snprintf(ui_host_ip_, sizeof(ui_host_ip_), "%s", host_ip.c_str());
+    }
+    if (port != 0u) {
+        ui_port_ = static_cast<int>(port);
+    }
 }
 
 RoomModel& PvpRuntime::room_model() {

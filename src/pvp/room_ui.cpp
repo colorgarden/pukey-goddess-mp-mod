@@ -115,6 +115,13 @@ void erase_card_rank(std::vector<CardRank>& ranks, uint32_t card_id) {
 }
 
 void edit_profile_widgets(FairProfile& profile, bool& changed) {
+    bool fair_enabled = profile.enabled;
+    if (ImGui::Checkbox(u8"启用 FairPvP（按以下自定义数值统一开局）", &fair_enabled)) {
+        profile.enabled = fair_enabled;
+        changed = true;
+    }
+    ImGui::TextDisabled(u8"提示：滑块可拖动，也可按住 Ctrl 点击直接输入数字");
+
     int starting_coins = profile.starting_coins;
     if (ImGui::SliderInt(u8"玩家起始金币 (0-999)", &starting_coins,
                          kFairStartingCoinsMin, kFairStartingCoinsMax)) {
@@ -156,51 +163,56 @@ void edit_profile_widgets(FairProfile& profile, bool& changed) {
         changed = true;
     }
 
-    ImGui::TextUnformatted(u8"可解锁饮品 (12)");
-    const DrinkDef* drinks = catalog::drinks();
-    for (size_t i = 0; i < catalog::drink_count(); ++i) {
-        const DrinkDef& drink = drinks[i];
-        bool selected = contains_id(profile.unlocked_drink_ids, drink.id);
-        const std::string label =
-            std::string(drink.name_zh) + " (" + std::to_string(drink.id) + ")";
-        if (ImGui::Checkbox(label.c_str(), &selected)) {
-            set_id_present(profile.unlocked_drink_ids, drink.id, selected);
-            changed = true;
-        }
-    }
-
-    ImGui::TextUnformatted(u8"激活卡牌 (10) 与等级 (1-4)");
-    const char* rank_names[] = {"1", "2", "3", "4"};
-    const CardDef* cards = catalog::cards();
-    for (size_t i = 0; i < catalog::card_count(); ++i) {
-        const CardDef& card = cards[i];
-        if (card.is_status || card.pool == CardPool::Status) {
-            continue;
-        }
-        const std::string label =
-            std::string(card.name_zh) + " (" + std::to_string(card.id) + ")";
-        ImGui::PushID(static_cast<int>(card.id));
-        bool selected = contains_id(profile.unlocked_card_ids, card.id);
-        if (ImGui::Checkbox(label.c_str(), &selected)) {
-            set_id_present(profile.unlocked_card_ids, card.id, selected);
-            if (selected) {
-                set_card_rank(profile.card_ranks, card.id, 1);
-            } else {
-                erase_card_rank(profile.card_ranks, card.id);
+    if (ImGui::CollapsingHeader(u8"可解锁饮品 (12)")) {
+        const DrinkDef* drinks = catalog::drinks();
+        for (size_t i = 0; i < catalog::drink_count(); ++i) {
+            const DrinkDef& drink = drinks[i];
+            bool selected = contains_id(profile.unlocked_drink_ids, drink.id);
+            const std::string label =
+                std::string(drink.name_zh) + " (" + std::to_string(drink.id) + ")";
+            if (i % 2 == 1) {
+                ImGui::SameLine(220.0f);
             }
-            changed = true;
-        }
-        if (selected) {
-            ImGui::SameLine();
-            int rank_index = static_cast<int>(card_rank_of(profile.card_ranks, card.id)) - 1;
-            ImGui::SetNextItemWidth(80.0f);
-            if (ImGui::Combo(u8"等级", &rank_index, rank_names, 4)) {
-                set_card_rank(profile.card_ranks, card.id,
-                              static_cast<uint8_t>(rank_index + 1));
+            if (ImGui::Checkbox(label.c_str(), &selected)) {
+                set_id_present(profile.unlocked_drink_ids, drink.id, selected);
                 changed = true;
             }
         }
-        ImGui::PopID();
+    }
+
+    if (ImGui::CollapsingHeader(u8"激活卡牌 (10) 与等级 (1-4)")) {
+        const char* rank_names[] = {"1", "2", "3", "4"};
+        const CardDef* cards = catalog::cards();
+        for (size_t i = 0; i < catalog::card_count(); ++i) {
+            const CardDef& card = cards[i];
+            if (card.is_status || card.pool == CardPool::Status) {
+                continue;
+            }
+            const std::string label =
+                std::string(card.name_zh) + " (" + std::to_string(card.id) + ")";
+            ImGui::PushID(static_cast<int>(card.id));
+            bool selected = contains_id(profile.unlocked_card_ids, card.id);
+            if (ImGui::Checkbox(label.c_str(), &selected)) {
+                set_id_present(profile.unlocked_card_ids, card.id, selected);
+                if (selected) {
+                    set_card_rank(profile.card_ranks, card.id, 1);
+                } else {
+                    erase_card_rank(profile.card_ranks, card.id);
+                }
+                changed = true;
+            }
+            if (selected) {
+                ImGui::SameLine(220.0f);
+                int rank_index = static_cast<int>(card_rank_of(profile.card_ranks, card.id)) - 1;
+                ImGui::SetNextItemWidth(76.0f);
+                if (ImGui::Combo(u8"等级", &rank_index, rank_names, 4)) {
+                    set_card_rank(profile.card_ranks, card.id,
+                                  static_cast<uint8_t>(rank_index + 1));
+                    changed = true;
+                }
+            }
+            ImGui::PopID();
+        }
     }
 }
 
@@ -335,9 +347,11 @@ bool render_room_settings_ui(RoomModel& model, bool is_host, std::string* err,
     }
 
     ImGui::Separator();
-    const std::vector<std::string> lines = build_room_summary_lines(model, true);
-    for (const std::string& line : lines) {
-        ImGui::TextUnformatted(line.c_str());
+    if (ImGui::CollapsingHeader(u8"当前房间配置只读摘要")) {
+        const std::vector<std::string> lines = build_room_summary_lines(model, true);
+        for (const std::string& line : lines) {
+            ImGui::TextUnformatted(line.c_str());
+        }
     }
     return changed;
 #else
