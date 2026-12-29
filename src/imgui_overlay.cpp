@@ -535,6 +535,8 @@ void draw_top_bar(const LiveGameSnapshotV2& snap, const ModConfig& cfg, Multipla
 void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
     const ImVec4 section(0.96f, 0.55f, 0.74f, 1.0f);
     const ModConfig cfg = engine.config();
+    const Role ui_role = (g_ui.role == 0) ? Role::Host
+                       : (g_ui.role == 1 ? Role::Client : Role::Offline);
     if (cfg.net.role != Role::Offline) {
         const bool disconnected =
             snap.net_status.find("Disconnected") != std::string::npos;
@@ -549,32 +551,37 @@ void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
         }
     }
 
-    if (cfg.net.role != Role::Offline && !snap.in_game) {
-        draw_status_pill(u8"请先进入游戏（3D 场景）后再开启联机",
+    if (ui_role != Role::Offline && !snap.in_game) {
+        draw_status_pill(u8"旧版「启动 / 连接」需进入酒局对局后使用",
                          IM_COL32(190, 110, 36, 228), IM_COL32(255, 198, 112, 245));
+        ImGui::TextWrapped(
+            "%s",
+            ui_role == Role::Client
+                ? u8"当前为 3D 探索大厅：PvP 联机请切到「PvP房间与规则」页签，点「连接房主」。"
+                : u8"当前为 3D 探索大厅：PvP 联机请切到「PvP房间与规则」页签，点「启动房主监听」。");
     }
 
     ImGui::TextColored(section, "%s", u8"房间成员");
     {
         const std::string local_name = snap.local_player_name.empty()
             ? cfg.net.player_name : snap.local_player_name;
-        const char* role_cn = (cfg.net.role == Role::Host) ? u8"房主"
-                            : (cfg.net.role == Role::Client ? u8"客机" : u8"单机");
+        const char* role_cn = (ui_role == Role::Host) ? u8"房主"
+                            : (ui_role == Role::Client ? u8"客机" : u8"单机");
         ImGui::BulletText(u8"本机: %s [%s] (你)", local_name.c_str(), role_cn);
         if (snap.peer_connected) {
             const char* peer_display = snap.peer_name.empty() ? u8"未知玩家" : snap.peer_name.c_str();
             ImGui::BulletText(u8"对手: %s [已连接] (延迟 %u ms)",
                               peer_display, static_cast<unsigned>(snap.rtt_ms));
-        } else if (cfg.net.role == Role::Host) {
-            ImGui::BulletText(u8"对手: 等待玩家加入 (监听 0.0.0.0:%u)",
-                              static_cast<unsigned>(cfg.net.port));
-        } else if (cfg.net.role == Role::Client) {
-            ImGui::BulletText(u8"对手: 等待连接房主 (%s:%u)",
-                              cfg.net.host.c_str(), static_cast<unsigned>(cfg.net.port));
+        } else if (ui_role == Role::Host) {
+            ImGui::BulletText(u8"对手: 等待玩家加入 (监听 0.0.0.0:%d)",
+                              g_ui.port);
+        } else if (ui_role == Role::Client) {
+            ImGui::BulletText(u8"对手: 等待连接房主 (%s:%d)",
+                              g_ui.host.c_str(), g_ui.port);
         } else {
             ImGui::BulletText(u8"对手: 无 (单机模式)");
         }
-        const int members = (cfg.net.role == Role::Offline) ? 0 : (snap.peer_connected ? 2 : 1);
+        const int members = (ui_role == Role::Offline) ? 0 : (snap.peer_connected ? 2 : 1);
         ImGui::TextDisabled(u8"房间人数: %d / 2", members);
     }
 
@@ -852,7 +859,7 @@ void draw_main_panel(MultiplayerEngine& engine) {
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(u8"PvP房间与规则")) {
-                const bool is_host = (cfg.net.role != Role::Client);
+                const bool is_host = (g_ui.role != 1);
                 pvp::PvpRuntime::instance().render_imgui_pvp_tab(is_host);
                 ImGui::EndTabItem();
             }
