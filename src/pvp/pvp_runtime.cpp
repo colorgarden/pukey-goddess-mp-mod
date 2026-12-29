@@ -236,6 +236,7 @@ void PvpRuntime::reset_state_locked() {
     last_logged_travel_state_ = TravelState::Idle;
     last_logged_travel_error_.clear();
     presence_error_logged_ = false;
+    pending_open_level_logged_ = false;
     pending_v3_start_host_ = false;
     pending_v3_start_client_ = false;
     pending_v3_stop_ = false;
@@ -574,6 +575,7 @@ void PvpRuntime::stop_v3_locked() {
     last_logged_travel_state_ = TravelState::Idle;
     last_logged_travel_error_.clear();
     presence_error_logged_ = false;
+    pending_open_level_logged_ = false;
 
     stage_director_.teardown();
     input_router_.reset();
@@ -1518,6 +1520,16 @@ void PvpRuntime::on_v3_message_locked(pgmp::v3::MsgTypeV3 type,
 void PvpRuntime::tick_v3_client_travel_locked(uint64_t now_ms) {
     if (!v3_client_mode_ || !world_link_) {
         return;
+    }
+    native_stage_ue_.retry_pending_open_level();
+    if (native_stage_ue_.has_pending_open_level()) {
+        if (!pending_open_level_logged_) {
+            log_locked("[PVP] client OpenLevel deferred: no active UWorld yet "
+                       "(请先在客机进入游戏内 3D 探索大厅)");
+            pending_open_level_logged_ = true;
+        }
+    } else {
+        pending_open_level_logged_ = false;
     }
     const TravelState state = world_link_->travel().state();
     if (state == TravelState::TravelRequested || state == TravelState::LoadingMap ||

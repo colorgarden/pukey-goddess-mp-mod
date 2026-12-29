@@ -59,6 +59,8 @@ public:
 
     void set_module_base(uintptr_t module_base) { module_base_ = module_base; }
     uintptr_t module_base() const { return module_base_; }
+    void retry_pending_open_level();
+    bool has_pending_open_level() const { return !pending_open_level_map_.empty(); }
 
     // Read-only local camera view (GetPlayerController/GetPawn/GetPlayerViewPoint).
     bool sample_player_view(Vec3& out_location, Rotator& out_rotation) const;
@@ -115,6 +117,7 @@ private:
     uintptr_t module_base_ = 0;
     std::string current_map_ = "Menu";
     std::string last_requested_map_;
+    std::string pending_open_level_map_;
     bool in_search_mode_ = false;
     bool in_main_game_ = false;
 

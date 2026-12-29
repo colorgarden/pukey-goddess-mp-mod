@@ -227,6 +227,7 @@ private:
     TravelState last_logged_travel_state_ = TravelState::Idle;
     std::string last_logged_travel_error_;
     bool presence_error_logged_ = false;
+    bool pending_open_level_logged_ = false;
     std::function<void(const std::string&)> log_callback_;
 
     // Deferred UI actions (set while holding state_mtx_ in render_imgui_pvp_tab).

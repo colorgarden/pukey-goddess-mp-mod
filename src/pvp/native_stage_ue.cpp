@@ -253,13 +253,32 @@ void check_subsystem_invariants_readonly(uintptr_t base,
     }
 }
 
-bool native_open_level(uintptr_t base, const std::string& map_path) {
+enum class OpenLevelCallResult { Ok, NoWorld, Failed };
+
+bool same_map_name(const std::string& lhs, const std::string& rhs) {
+    auto normalize = [](const std::string& path) {
+        std::string name = path;
+        const size_t slash = name.find_last_of('/');
+        if (slash != std::string::npos) name = name.substr(slash + 1);
+        const size_t dot = name.find('.');
+        if (dot != std::string::npos) name = name.substr(0, dot);
+        for (char& c : name) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        return name;
+    };
+    const std::string a = normalize(lhs);
+    const std::string b = normalize(rhs);
+    return !a.empty() && a == b;
+}
+
+OpenLevelCallResult native_open_level(uintptr_t base, const std::string& map_path) {
     if (base == 0) {
-        return true;
+        return OpenLevelCallResult::Ok;
     }
     void* world = get_engine_world(base);
     if (world == nullptr) {
-        return false;
+        return OpenLevelCallResult::NoWorld;
     }
     using FnFNameFromView = uint64_t* (*)(uint64_t*, int32_t, const wchar_t*, int32_t);
     using FnFStringAssign = ue::FString* (*)(ue::FString*, const wchar_t*);
@@ -268,7 +287,7 @@ bool native_open_level(uintptr_t base, const std::string& map_path) {
     auto fstring_assign = resolve_fn<FnFStringAssign>(base, kRvaFStringAssign);
     auto open_level = resolve_fn<FnOpenLevel>(base, kRvaOpenLevel);
     if (fname_from_view == nullptr || fstring_assign == nullptr || open_level == nullptr) {
-        return false;
+        return OpenLevelCallResult::Failed;
     }
     const std::wstring wide_map = widen_ascii(map_path);
     uint64_t level_fname = 0;
@@ -276,7 +295,7 @@ bool native_open_level(uintptr_t base, const std::string& map_path) {
     ue::FString options{};
     fstring_assign(&options, L"");
     open_level(world, level_fname, true, &options);
-    return true;
+    return OpenLevelCallResult::Ok;
 }
 
 bool native_start_search(uintptr_t base) {
@@ -782,11 +801,19 @@ bool NativeStageUe::is_in_main_game() const {
 
 bool NativeStageUe::request_open_level(const std::string& map_path) {
     last_requested_map_ = map_path;
+    pending_open_level_map_.clear();
     in_search_mode_ = false;
     in_main_game_ = false;
 #ifdef _WIN32
     if (module_base_ != 0) {
-        if (!native_open_level(module_base_, map_path)) {
+        const OpenLevelCallResult result = native_open_level(module_base_, map_path);
+        if (result == OpenLevelCallResult::NoWorld) {
+            current_map_.clear();
+            pending_open_level_map_ = map_path;
+            error_.clear();
+            return true;
+        }
+        if (result == OpenLevelCallResult::Failed) {
             return reject("request_open_level: native OpenLevel failed");
         }
         current_map_.clear();
@@ -797,6 +824,28 @@ bool NativeStageUe::request_open_level(const std::string& map_path) {
     current_map_ = map_path;
     error_.clear();
     return true;
+}
+
+void NativeStageUe::retry_pending_open_level() {
+#ifdef _WIN32
+    if (module_base_ == 0 || pending_open_level_map_.empty()) {
+        return;
+    }
+    void* world = get_engine_world(module_base_);
+    if (world == nullptr) {
+        return;
+    }
+    const std::string live_map = read_world_map_name(module_base_, world);
+    if (!live_map.empty() && same_map_name(live_map, pending_open_level_map_)) {
+        pending_open_level_map_.clear();
+        return;
+    }
+    if (native_open_level(module_base_, pending_open_level_map_) == OpenLevelCallResult::Ok) {
+        current_map_.clear();
+        pending_open_level_map_.clear();
+        error_.clear();
+    }
+#endif
 }
 
 bool NativeStageUe::start_guest_search_mode() {
@@ -942,6 +991,7 @@ void NativeStageUe::set_world_state_for_recording(const std::string& map_path,
                                                   bool search_mode,
                                                   bool main_game) {
     current_map_ = map_path;
+    pending_open_level_map_.clear();
     in_search_mode_ = search_mode;
     in_main_game_ = main_game;
 }
