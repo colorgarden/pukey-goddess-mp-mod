@@ -22,8 +22,8 @@
 - **完整醉酒度 / TP / LP / 冷却 / Bust 系统**：完整同步 10 项醉酒度字段、`TotalTP`、`LP / MaxLP`、4 项规则状态标志，支持对手爆杯传导。
 - **灵魂系统**：灵魂获取去重、重置当轮规则（保留被动）、逐字节同步 `0x68` 字节 `FBCS_SoulModifierTotals`、FairPvP 灵魂修正值对齐，并在离线后恢复本地原值。
 - **三层本地存档与成就零污染隔离**：
-  1. **独立联机存档目录（默认 `SaveMode=redirect`）**：Win32 `CreateFileW / CreateFile2 / DeleteFileW / MoveFileW / ReplaceFileW / GetFileAttributesW / GetFileAttributesExW / FindFirstFileW / CreateDirectoryW` 全链路重定向；联机期间真实存档 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\*.sav`（`GameData.sav` / `SystemData.sav`）透明重定向到独立目录 `...\PUKEY_GODDESS_SHOT_TRICK\SaveGames_MP\`，同时兼容 `Saved\SaveGames` 路径；原版存档零改动；另支持 `SaveMode=block` 严格禁止联机写入原版存档。
-  2. **成就隔离**：联机期间临时修补 `Achievement_IsDisabled`，屏蔽 Steam 成就误触发，退出联机后精确还原。
+  1. **启动即全程独立联机存档（默认 `SaveMode=redirect`）**：在 `DllMain` 中即挂载 Win32 `CreateFileW / CreateFile2 / DeleteFileW / MoveFileW / ReplaceFileW / GetFileAttributesW / GetFileAttributesExW / FindFirstFileW / CreateDirectoryW` IAT 重定向并全程常驻；从游戏启动（含首次语言选择与主菜单）起，真实存档 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\*.sav`（`GameData.sav` / `SystemData.sav`）始终透明重定向到独立目录 `...\PUKEY_GODDESS_SHOT_TRICK\SaveGames_MP\`，同时兼容 `Saved\SaveGames` 路径；永不读/写原版存档；另支持 `SaveMode=block` 严格禁止写入。
+  2. **成就隔离**：仅修补 `UBCS_AchievementSubsystem::IsAchievementDisabled` 专属 thunk（`0x04D90F80`）及其 10 处专属调用点，屏蔽 Steam 成就误触发并原子回滚；**绝不修改被 MSVC ICF 复用、被 573 个 UE5/UINavigation 虚表共享的 `0x04480680` 存根**。
   3. **内存进度沙盒**：联机前一次性快照 15 项进度标量与两组 `0x68` 字节灵魂修正值，退出联机后原样恢复。
 - **掉线重连**：自动重连（`AutoReconnect=1`）与界面「立即重连」按钮；房主持久监听并自动下发全量状态快照。
 - **PGMP v3 完整自定义 PvP**：
@@ -115,7 +115,7 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
 
 ## 联机使用说明
 
-1. **启动顺序（重要）**：游戏启动与主菜单阶段不会开启联机、也不会启用存档隔离（不影响「继续游戏 / 新游戏 / 菜单 3D 界面」）；**必须先进入游戏内的 3D 对局场景**，再按 `F8` 打开面板开启联机。主菜单中「启动 / 连接」按钮会提示先进入游戏。
+1. **启动顺序（重要）**：独立联机存档重定向（`SaveGames_MP`）在游戏启动时即启用并全程常驻，不影响正常进入游戏；**联机网络仍需先进入游戏内的 3D 对局场景**，再按 `F8` 打开面板开启。主菜单中「启动 / 连接」按钮会提示先进入游戏。
 2. **房主（Host）**：进入游戏后按 `F8`，选择「房主 (Host)」→ 点击「启动 / 连接」，默认监听 `0.0.0.0:27420`（`pukey_mp.ini` 中的 `Mode=host` 仅作为进入游戏后的默认选项，不会在主菜单自动启动）。
 3. **客机（Client）**：进入游戏后按 `F8`，选择「客机 (Client)」、`Host=<房主局域网 IP / Tailscale / ZeroTier / 公网端口转发 IP>`、`Port=27420`，点击「启动 / 连接」。
 4. **面板快捷键与窗口**：
@@ -129,7 +129,7 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
 
 ## 存档与成就安全说明
 
-- 默认 `SaveMode=redirect`：联机期间游戏对真实存档目录 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\`（`GameData.sav` / `SystemData.sav`）及 `Saved\SaveGames\` 的读写/枚举/删除会被透明重定向到独立目录 `SaveGames_MP\`，单机原版存档 **保持完全不动**；主菜单/未开启联机时存档隔离完全不启用。
+- 默认 `SaveMode=redirect`：自游戏启动起（`DllMain` 即挂载 IAT 重定向，全程常驻不随断连关闭）游戏对真实存档目录 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\`（`GameData.sav` / `SystemData.sav`）及 `Saved\SaveGames\` 的读写/枚举/删除始终透明重定向到独立目录 `SaveGames_MP\`，单机原版存档 **保持完全不动**。
 - 如希望联机完全不落盘：将 `pukey_mp.ini` 中 `SaveMode` 改为 `block`。
 - 联机模式默认开启 `SaveGuard=1`，同时禁用 Steam 成就触发并保存/恢复内存进度。
 - **尽管如此，Pre-Alpha 阶段仍强烈建议手动备份 `AppData\LocalLow\AllianceArts\PUKEY_GODDESS_SHOT_TRICK\` 与 Steam 云存档，并在测试存档中体验。**

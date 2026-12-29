@@ -62,7 +62,7 @@ void set_context_mode(bool mp_active) {
 }
 
 void test_achievement_patch() {
-    alignas(16) uint8_t code[8] = {0x32, 0xC0, 0xC3, 0x90, 0x90, 0x90, 0x90, 0x90};
+    alignas(16) uint8_t code[8] = {0xE9, 0xFB, 0xF6, 0x6E, 0xFF, 0xCC, 0xCC, 0xCC};
     uint8_t backup[8];
     std::memcpy(backup, code, sizeof(code));
 
@@ -76,7 +76,9 @@ void test_achievement_patch() {
     PGMP_ASSERT_EQ(code[0], uint8_t{0xB0});
     PGMP_ASSERT_EQ(code[1], uint8_t{0x01});
     PGMP_ASSERT_EQ(code[2], uint8_t{0xC3});
-    PGMP_ASSERT(code[3] == backup[3] && code[7] == backup[7]);
+    PGMP_ASSERT_EQ(code[3], uint8_t{0x90});
+    PGMP_ASSERT_EQ(code[4], uint8_t{0x90});
+    PGMP_ASSERT(code[5] == backup[5] && code[7] == backup[7]);
 
     PGMP_ASSERT(!apply_achievement_patch(code, true));
     PGMP_ASSERT_EQ(code[0], uint8_t{0xB0});
@@ -86,13 +88,31 @@ void test_achievement_patch() {
 
     PGMP_ASSERT(!apply_achievement_patch(code, false));
 
-    alignas(16) uint8_t wrong_enable[3] = {0x31, 0xC0, 0xC3};
+    alignas(16) uint8_t wrong_enable[5] = {0x32, 0xC0, 0xC3, 0x90, 0x90};
     PGMP_ASSERT(!apply_achievement_patch(wrong_enable, true));
-    PGMP_ASSERT_EQ(wrong_enable[0], uint8_t{0x31});
+    PGMP_ASSERT_EQ(wrong_enable[0], uint8_t{0x32});
 
-    alignas(16) uint8_t wrong_disable[3] = {0xB0, 0x00, 0xC3};
+    alignas(16) uint8_t wrong_disable[5] = {0xB0, 0x00, 0xC3, 0x90, 0x90};
     PGMP_ASSERT(!apply_achievement_patch(wrong_disable, false));
     PGMP_ASSERT_EQ(wrong_disable[1], uint8_t{0x00});
+
+    const uint8_t orig_call[5] = {0xE8, 0x1E, 0x49, 0x6A, 0xFF};
+    alignas(16) uint8_t call_buf[8] = {0xE8, 0x1E, 0x49, 0x6A, 0xFF, 0x84, 0xC0, 0x75};
+    PGMP_ASSERT(!apply_achievement_callsite_patch(nullptr, orig_call, true));
+    PGMP_ASSERT(!apply_achievement_callsite_patch(call_buf, nullptr, true));
+    PGMP_ASSERT(!apply_achievement_callsite_patch(call_buf, orig_call, false));
+    PGMP_ASSERT(apply_achievement_callsite_patch(call_buf, orig_call, true));
+    PGMP_ASSERT_EQ(call_buf[0], uint8_t{0xB8});
+    PGMP_ASSERT_EQ(call_buf[1], uint8_t{0x01});
+    PGMP_ASSERT_EQ(call_buf[2], uint8_t{0x00});
+    PGMP_ASSERT_EQ(call_buf[3], uint8_t{0x00});
+    PGMP_ASSERT_EQ(call_buf[4], uint8_t{0x00});
+    PGMP_ASSERT_EQ(call_buf[5], uint8_t{0x84});
+    PGMP_ASSERT(!apply_achievement_callsite_patch(call_buf, orig_call, true));
+    PGMP_ASSERT(apply_achievement_callsite_patch(call_buf, orig_call, false));
+    PGMP_ASSERT(std::memcmp(call_buf, orig_call, 5) == 0);
+    PGMP_ASSERT(!apply_all_achievement_patches(0, true));
+    PGMP_ASSERT(ue::rva::Achievement_IsDisabled != 0x04480680u);
 }
 
 void test_defaults_and_settings() {

@@ -18,8 +18,27 @@ namespace {
 
 std::atomic<SaveIsolation*> g_active_isolation{nullptr};
 
-constexpr uint8_t kAchievementOriginal[3] = {0x32, 0xC0, 0xC3};
-constexpr uint8_t kAchievementPatched[3] = {0xB0, 0x01, 0xC3};
+constexpr uint8_t kAchievementOriginal[5] = {0xE9, 0xFB, 0xF6, 0x6E, 0xFF};
+constexpr uint8_t kAchievementPatched[5] = {0xB0, 0x01, 0xC3, 0x90, 0x90};
+constexpr uint8_t kAchievementCallPatched[5] = {0xB8, 0x01, 0x00, 0x00, 0x00};
+
+bool write_code_bytes_5(uint8_t* addr, const uint8_t expected[5], const uint8_t desired[5]) noexcept {
+    if (!addr || !expected || !desired) return false;
+    if (std::memcmp(addr, expected, 5) != 0) return false;
+#ifdef _WIN32
+    DWORD old_prot = 0;
+    if (!VirtualProtect(addr, 5, PAGE_EXECUTE_READWRITE, &old_prot)) {
+        return false;
+    }
+    std::memcpy(addr, desired, 5);
+    DWORD dummy = 0;
+    VirtualProtect(addr, 5, old_prot, &dummy);
+    FlushInstructionCache(GetCurrentProcess(), addr, 5);
+#else
+    std::memcpy(addr, desired, 5);
+#endif
+    return true;
+}
 
 #ifdef _WIN32
 
@@ -103,23 +122,52 @@ Fn resolve_kernel32_fn(void* stored, const char* name) {
 } // namespace
 
 bool apply_achievement_patch(uint8_t* addr, bool enable) noexcept {
-    if (!addr) return false;
     const uint8_t* expected = enable ? kAchievementOriginal : kAchievementPatched;
     const uint8_t* desired = enable ? kAchievementPatched : kAchievementOriginal;
-    if (std::memcmp(addr, expected, sizeof(kAchievementOriginal)) != 0) return false;
+    return write_code_bytes_5(addr, expected, desired);
+}
 
-#ifdef _WIN32
-    DWORD old_prot = 0;
-    if (!VirtualProtect(addr, sizeof(kAchievementOriginal), PAGE_EXECUTE_READWRITE, &old_prot)) {
+bool apply_achievement_callsite_patch(uint8_t* addr, const uint8_t original[5], bool enable) noexcept {
+    if (!original) return false;
+    const uint8_t* expected = enable ? original : kAchievementCallPatched;
+    const uint8_t* desired = enable ? kAchievementCallPatched : original;
+    return write_code_bytes_5(addr, expected, desired);
+}
+
+bool apply_all_achievement_patches(uintptr_t module_base, bool enable) noexcept {
+    if (module_base == 0) return false;
+
+    uint8_t* thunk = reinterpret_cast<uint8_t*>(module_base + ue::rva::Achievement_IsDisabled);
+    const uint8_t* expected_thunk = enable ? kAchievementOriginal : kAchievementPatched;
+    if (std::memcmp(thunk, expected_thunk, 5) != 0) {
         return false;
     }
-    std::memcpy(addr, desired, sizeof(kAchievementOriginal));
-    DWORD dummy = 0;
-    VirtualProtect(addr, sizeof(kAchievementOriginal), old_prot, &dummy);
-    FlushInstructionCache(GetCurrentProcess(), addr, sizeof(kAchievementOriginal));
-#else
-    std::memcpy(addr, desired, sizeof(kAchievementOriginal));
-#endif
+    for (const AchievementCallsitePatch& site : kAchievementCallsitePatches) {
+        uint8_t* call_addr = reinterpret_cast<uint8_t*>(module_base + site.rva);
+        const uint8_t* expected_call = enable ? site.original : kAchievementCallPatched;
+        if (std::memcmp(call_addr, expected_call, 5) != 0) {
+            return false;
+        }
+    }
+
+    if (!apply_achievement_patch(thunk, enable)) {
+        return false;
+    }
+    size_t applied = 0;
+    for (size_t i = 0; i < kAchievementCallsitePatches.size(); ++i) {
+        const AchievementCallsitePatch& site = kAchievementCallsitePatches[i];
+        uint8_t* call_addr = reinterpret_cast<uint8_t*>(module_base + site.rva);
+        if (!apply_achievement_callsite_patch(call_addr, site.original, enable)) {
+            for (size_t r = applied; r > 0; --r) {
+                const AchievementCallsitePatch& prev = kAchievementCallsitePatches[r - 1];
+                apply_achievement_callsite_patch(
+                    reinterpret_cast<uint8_t*>(module_base + prev.rva), prev.original, !enable);
+            }
+            apply_achievement_patch(thunk, !enable);
+            return false;
+        }
+        ++applied;
+    }
     return true;
 }
 
@@ -726,9 +774,7 @@ bool SaveIsolation::enable_protection(uintptr_t module_base) {
                 return false;
             }
 
-            uint8_t* ach = reinterpret_cast<uint8_t*>(
-                base + ue::rva::Achievement_IsDisabled);
-            if (!apply_achievement_patch(ach, true)) {
+            if (!apply_all_achievement_patches(base, true)) {
                 registry_->remove_all();
                 registry_.reset();
                 if (!already_iat) g_active_isolation.store(nullptr, std::memory_order_release);
@@ -749,9 +795,7 @@ bool SaveIsolation::enable_protection(uintptr_t module_base) {
             create_directory_w_original_ = nullptr;
             if (!install_iat_firewall(base)) {
                 if (!already_hooks) {
-                    uint8_t* ach = reinterpret_cast<uint8_t*>(
-                        base + ue::rva::Achievement_IsDisabled);
-                    apply_achievement_patch(ach, false);
+                    apply_all_achievement_patches(base, false);
                     if (registry_) {
                         registry_->remove_all();
                         registry_.reset();
@@ -777,8 +821,7 @@ void SaveIsolation::disable_protection(uintptr_t module_base) {
     restore_iat_firewall();
     const uintptr_t base = module_base != 0 ? module_base : module_base_;
     if (base != 0 && hooks_installed_.load(std::memory_order_acquire)) {
-        uint8_t* ach = reinterpret_cast<uint8_t*>(base + ue::rva::Achievement_IsDisabled);
-        apply_achievement_patch(ach, false);
+        apply_all_achievement_patches(base, false);
     }
     if (registry_) {
         registry_->remove_all();

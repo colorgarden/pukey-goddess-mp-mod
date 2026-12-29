@@ -5,6 +5,7 @@
 #include "save_path.hpp"
 #include "save_sandbox.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -14,7 +15,28 @@
 
 namespace pgmp {
 
+struct AchievementCallsitePatch {
+    const char* name;
+    uintptr_t rva;
+    uint8_t original[5];
+};
+
+inline constexpr std::array<AchievementCallsitePatch, 10> kAchievementCallsitePatches = {{
+    {"Achievement_AddStat",           0x04DD9DF9u, {0xE8, 0x82, 0x68, 0x6A, 0xFF}},
+    {"Achievement_CheckStatOuter",    0x04DDA366u, {0xE8, 0x15, 0x63, 0x6A, 0xFF}},
+    {"Achievement_CheckStatUnlock",   0x04DDA468u, {0xE8, 0x13, 0x62, 0x6A, 0xFF}},
+    {"Achievement_TickEnsureBackend", 0x04DDAC4Fu, {0xE8, 0x2C, 0x5A, 0x6A, 0xFF}},
+    {"Achievement_TickFlush",         0x04DDAC60u, {0xE8, 0x1B, 0x5A, 0x6A, 0xFF}},
+    {"Achievement_RecordStat1",       0x04DDAE5Fu, {0xE8, 0x1C, 0x58, 0x6A, 0xFF}},
+    {"Achievement_RecordStat2",       0x04DDAECFu, {0xE8, 0xAC, 0x57, 0x6A, 0xFF}},
+    {"Achievement_SetStatMax",        0x04DDB742u, {0xE8, 0x39, 0x4F, 0x6A, 0xFF}},
+    {"Achievement_EnsureBackend",     0x04DDBBA9u, {0xE8, 0xD2, 0x4A, 0x6A, 0xFF}},
+    {"Achievement_Unlock",            0x04DDBD5Du, {0xE8, 0x1E, 0x49, 0x6A, 0xFF}},
+}};
+
 bool apply_achievement_patch(uint8_t* addr, bool enable) noexcept;
+bool apply_achievement_callsite_patch(uint8_t* addr, const uint8_t original[5], bool enable) noexcept;
+bool apply_all_achievement_patches(uintptr_t module_base, bool enable) noexcept;
 
 using SaveBoolCall = bool (*)(void*, void*, void*, void*);
 using SaveVoidCall = void (*)(void*, void*, void*, void*);

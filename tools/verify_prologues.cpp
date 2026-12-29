@@ -1,8 +1,10 @@
 #include "../src/game_offsets.hpp"
 #include "../src/hook_manifest.hpp"
+#include "../src/save_isolation.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -163,8 +165,38 @@ int main(int argc, char** argv) {
         }
     }
 
+    size_t ach_passed = 0;
+    for (const auto& site : pgmp::kAchievementCallsitePatches) {
+        const PeSection* match = nullptr;
+        for (const auto& sec : sections) {
+            const uint64_t rva = site.rva;
+            const uint64_t va = sec.virtual_address;
+            const uint64_t raw_end = va + sec.raw_size;
+            if (rva >= va && rva + 5 <= raw_end) {
+                match = &sec;
+                break;
+            }
+        }
+        if (!match) {
+            std::printf("[FAIL] %-32s rva=0x%08llX (not file-backed)\n",
+                        site.name, static_cast<unsigned long long>(site.rva));
+            continue;
+        }
+        const uint64_t file_off = static_cast<uint64_t>(match->raw_ptr) + (site.rva - match->virtual_address);
+        if (file_off + 5 <= data.size() &&
+            std::memcmp(data.data() + file_off, site.original, 5) == 0) {
+            ++ach_passed;
+            std::printf("[PASS] %-32s rva=0x%08llX len=5\n",
+                        site.name, static_cast<unsigned long long>(site.rva));
+        } else {
+            std::printf("[FAIL] %-32s rva=0x%08llX len=5 bytes mismatch\n",
+                        site.name, static_cast<unsigned long long>(site.rva));
+        }
+    }
+
     const size_t total = pgmp::kPrologueSpecCount;
-    std::printf("Summary: %zu/%zu prologues passed, PE headers %s\n",
-                passed, total, headers_ok ? "OK" : "MISMATCH");
-    return (headers_ok && passed == total) ? 0 : 1;
+    const size_t ach_total = pgmp::kAchievementCallsitePatches.size();
+    std::printf("Summary: %zu/%zu prologues passed, %zu/%zu achievement callsites passed, PE headers %s\n",
+                passed, total, ach_passed, ach_total, headers_ok ? "OK" : "MISMATCH");
+    return (headers_ok && passed == total && ach_passed == ach_total) ? 0 : 1;
 }

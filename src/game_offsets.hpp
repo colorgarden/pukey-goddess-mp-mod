@@ -67,7 +67,9 @@ namespace rva {
     constexpr uintptr_t Progress_AsyncSaveInternal    = 0x04E06510;
     constexpr uintptr_t Progress_DeleteSaveData       = 0x04E09660;
     constexpr uintptr_t Progress_SaveSkillToSave      = 0x04E12560;
-    constexpr uintptr_t Achievement_IsDisabled        = 0x04480680;
+    // UBCS_AchievementSubsystem::IsAchievementDisabled (dedicated 5-byte thunk; NEVER patch the
+    // MSVC ICF-shared `xor al, al; ret` stub at 0x04480680 used by 573 UE5/UINavigation vtables).
+    constexpr uintptr_t Achievement_IsDisabled        = 0x04D90F80;
 } // namespace rva
 
 namespace off {

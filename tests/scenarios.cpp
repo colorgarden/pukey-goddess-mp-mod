@@ -1983,19 +1983,21 @@ void scenario_s3_impl(int iterations) {
         isolation.sandbox().capture_once(progress.data(), soul.data());
         verify_sandbox_snapshot(isolation.sandbox().snapshot(), 100);
 
-        alignas(16) uint8_t achievement[8] = {0x32, 0xC0, 0xC3, 0x90, 0x90, 0x90, 0x90, 0x90};
-        const uint8_t achievement_backup[8] = {0x32, 0xC0, 0xC3, 0x90,
-                                               0x90, 0x90, 0x90, 0x90};
+        alignas(16) uint8_t achievement[8] = {0xE9, 0xFB, 0xF6, 0x6E, 0xFF, 0xCC, 0xCC, 0xCC};
+        const uint8_t achievement_backup[8] = {0xE9, 0xFB, 0xF6, 0x6E,
+                                               0xFF, 0xCC, 0xCC, 0xCC};
         PGMP_ASSERT(!apply_achievement_patch(nullptr, true));
         PGMP_ASSERT(!apply_achievement_patch(achievement, false));
         PGMP_ASSERT(apply_achievement_patch(achievement, true));
         PGMP_ASSERT_EQ(static_cast<int>(achievement[0]), 0xB0);
         PGMP_ASSERT_EQ(static_cast<int>(achievement[1]), 0x01);
         PGMP_ASSERT_EQ(static_cast<int>(achievement[2]), 0xC3);
+        PGMP_ASSERT_EQ(static_cast<int>(achievement[3]), 0x90);
+        PGMP_ASSERT_EQ(static_cast<int>(achievement[4]), 0x90);
         PGMP_ASSERT(!apply_achievement_patch(achievement, true));
-        alignas(16) uint8_t wrong_code[3] = {0x31, 0xC0, 0xC3};
+        alignas(16) uint8_t wrong_code[5] = {0x32, 0xC0, 0xC3, 0x90, 0x90};
         PGMP_ASSERT(!apply_achievement_patch(wrong_code, true));
-        PGMP_ASSERT_EQ(static_cast<int>(wrong_code[0]), 0x31);
+        PGMP_ASSERT_EQ(static_cast<int>(wrong_code[0]), 0x32);
 
         GameContext& ctx = GameContext::instance();
         ctx.set_test_mode(true);
