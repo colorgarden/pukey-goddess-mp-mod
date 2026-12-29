@@ -24,6 +24,7 @@
   #include "config.hpp"
   #include "game_context.hpp"
   #include "game_hooks.hpp"
+  #include "pvp/pvp_runtime.hpp"
   #include "save_isolation.hpp"
 
   #include <algorithm>
@@ -277,6 +278,11 @@ const char* const kUiTexts[] = {
     u8"请先进入游戏（3D 场景）后再开启联机",
     u8"液态玻璃效果", u8"启用液态玻璃特效 (Liquid Glass)",
     u8"模糊半径", u8"折射强度", u8"色散强度", u8"玻璃着色浓度",
+    u8"PvP房间与规则", u8"PvP 对战邀请", u8"PvP 本地预览 / 对局",
+    u8"开始本地 PvP 预览", u8"客机视角: 仅查看房主下发的房间设置",
+    u8"梵", u8"梵金币池", u8"梵侧选杯（保密承诺）:", u8"梵侧付费规则施放:",
+    u8"施放 ", u8"金币)", u8"房主/玩家", u8"客机/梵", u8"默认预设",
+    u8"经典预设", u8"全解锁预设", u8"对局模式", u8"可解锁饮品", u8"激活卡牌",
 };
 
 const char* const kExtraUiGlyphs =
@@ -845,6 +851,11 @@ void draw_main_panel(MultiplayerEngine& engine) {
                 draw_chat_tab(engine);
                 ImGui::EndTabItem();
             }
+            if (ImGui::BeginTabItem(u8"PvP房间与规则")) {
+                const bool is_host = (cfg.net.role != Role::Client);
+                pvp::PvpRuntime::instance().render_imgui_pvp_tab(is_host);
+                ImGui::EndTabItem();
+            }
             ImGui::EndTabBar();
         }
     }
@@ -911,6 +922,7 @@ void draw_overlay_ui() {
     } else {
         draw_mini_pill();
     }
+    pvp::PvpRuntime::instance().render_imgui_duel_hud_overlay();
 }
 
 // ---------------------------------------------------------------------------
@@ -1704,6 +1716,13 @@ LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
     } else if (msg == WM_KEYUP || msg == WM_SYSKEYUP) {
         if (wp == VK_F8 || wp == VK_F9) return 0;
+    }
+
+    if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && (wp == 0x45 || wp == 0x0D)) {
+        if (pvp::PvpRuntime::instance().on_key_event(
+                static_cast<uint32_t>(wp), msg == WM_KEYDOWN)) {
+            return 0;
+        }
     }
 
     const bool expanded = g_visible.load();

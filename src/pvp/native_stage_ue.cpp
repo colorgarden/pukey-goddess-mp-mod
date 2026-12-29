@@ -1,0 +1,890 @@
+// allow: SIZE_OK — single native UE/world/avatar bridge with guarded Windows calls
+#include "native_stage_ue.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#include "../game_context.hpp"
+#include "../game_offsets.hpp"
+#include "../ue_types.hpp"
+#endif
+
+namespace pgmp::pvp {
+
+#ifdef _WIN32
+
+namespace {
+
+constexpr uintptr_t kRvaGEngine = 0x089A1348;
+constexpr uintptr_t kRvaGetWorldFromContextObject = 0x0304A500;
+constexpr uintptr_t kRvaUWorldGetMapName = 0x02FAF260;
+constexpr uintptr_t kRvaOpenLevel = 0x02892CF0;
+constexpr uintptr_t kRvaFNameFromView = 0x01304220;
+constexpr uintptr_t kRvaFStringAssign = 0x01304720;
+constexpr uintptr_t kRvaBeginDeferredSpawn = 0x02876750;
+constexpr uintptr_t kRvaFinishSpawning = 0x023FB620;
+constexpr uintptr_t kRvaGetPlayerController = 0x028848A0;
+constexpr uintptr_t kRvaGetPawn = 0x02C7C620;
+constexpr uintptr_t kRvaGetPlayerViewPoint = 0x02C7C920;
+constexpr uintptr_t kRvaSetActorLocationAndRotation = 0x0240A530;
+constexpr uintptr_t kRvaStaticFindObject = 0x015001A0;
+constexpr uintptr_t kRvaStaticLoadClass = 0x01500B40;
+constexpr uintptr_t kRvaSearchModeStart = 0x04E200F0;
+constexpr uintptr_t kRvaMainGameStart = 0x04DF81F0;
+constexpr uintptr_t kRvaMainGameEnd = 0x04DEFC00;
+
+constexpr uintptr_t kSmsSearchModePlayerOffset = 0x60;
+constexpr uintptr_t kActorRootComponentOffset = 0x1B8;
+constexpr uintptr_t kPaperFlipbookSetFlipbookSlot = 0x0AF8;
+constexpr uintptr_t kActorK2DestroyActorSlot = 0x0350;
+
+struct NativeVector {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+struct NativeRotator {
+    double pitch = 0.0;
+    double yaw = 0.0;
+    double roll = 0.0;
+};
+
+struct SubsystemSnapshot {
+    void* mgs_bartender = nullptr;
+    void* sms_player = nullptr;
+    void* sms = nullptr;
+    bool valid = false;
+};
+
+template <typename Fn>
+Fn resolve_fn(uintptr_t base, uintptr_t rva) {
+    if (base == 0) {
+        return nullptr;
+    }
+    return reinterpret_cast<Fn>(base + rva);
+}
+
+void* read_global_ptr(uintptr_t base, uintptr_t rva) {
+    if (base == 0) {
+        return nullptr;
+    }
+    return *reinterpret_cast<void* const*>(base + rva);
+}
+
+std::wstring widen_ascii(const std::string& text) {
+    std::wstring out;
+    out.reserve(text.size());
+    for (unsigned char c : text) {
+        out.push_back(static_cast<wchar_t>(c));
+    }
+    return out;
+}
+
+void* find_subsystem(uintptr_t base, const wchar_t* class_path) {
+    if (base == 0 || class_path == nullptr) {
+        return nullptr;
+    }
+    using FnStaticFindObject = void* (*)(void*, void*, const wchar_t*, bool);
+    auto find_object =
+        resolve_fn<FnStaticFindObject>(base, kRvaStaticFindObject);
+    if (find_object == nullptr) {
+        return nullptr;
+    }
+    void* cls = find_object(nullptr, nullptr, class_path, true);
+    if (!ue::is_valid_uobject(base, cls)) {
+        return nullptr;
+    }
+    const int32_t num_elems =
+        *reinterpret_cast<const int32_t*>(base + ue::rva::GUObjectArray_NumElements);
+    auto** chunks =
+        *reinterpret_cast<ue::FUObjectItem***>(base + ue::rva::GUObjectArray_Objects);
+    if (chunks == nullptr || num_elems <= 0 || num_elems > 4000000) {
+        return nullptr;
+    }
+    for (int32_t i = 0; i < num_elems; ++i) {
+        ue::FUObjectItem* chunk = chunks[static_cast<uint32_t>(i) >> 16];
+        if (chunk == nullptr) {
+            continue;
+        }
+        const ue::FUObjectItem& item = chunk[static_cast<uint32_t>(i) & 0xFFFFu];
+        if (item.Object == nullptr) {
+            continue;
+        }
+        if ((static_cast<uint32_t>(item.Flags) & 0x10200000u) != 0) {
+            continue;
+        }
+        if (reinterpret_cast<const ue::UObject*>(item.Object)->ClassPrivate == cls) {
+            return item.Object;
+        }
+    }
+    return nullptr;
+}
+
+void* get_engine_world(uintptr_t base) {
+    if (base == 0) {
+        return nullptr;
+    }
+    void* engine = read_global_ptr(base, kRvaGEngine);
+    if (!ue::is_valid_uobject(base, engine)) {
+        return nullptr;
+    }
+    using FnGetWorld = void* (*)(const void*, int32_t);
+    auto get_world =
+        resolve_fn<FnGetWorld>(base, kRvaGetWorldFromContextObject);
+    if (get_world == nullptr) {
+        return nullptr;
+    }
+    void* world = get_world(engine, 0);
+    return ue::is_valid_uobject(base, world) ? world : nullptr;
+}
+
+std::string read_world_map_name(uintptr_t base, void* world) {
+    if (base == 0 || !ue::is_valid_uobject(base, world)) {
+        return std::string();
+    }
+    using FnGetMapName = void (*)(ue::FString*, const void*);
+    auto get_map_name = resolve_fn<FnGetMapName>(base, kRvaUWorldGetMapName);
+    if (get_map_name == nullptr) {
+        return std::string();
+    }
+    ue::FString name{};
+    get_map_name(&name, world);
+    if (name.Data.Data == nullptr || name.Data.Num <= 1 || name.Data.Num > 512) {
+        return std::string();
+    }
+    std::string out;
+    out.reserve(static_cast<size_t>(name.Data.Num));
+    for (int32_t i = 0; i < name.Data.Num - 1; ++i) {
+        const wchar_t wc = name.Data.Data[i];
+        out.push_back(wc >= 32 && wc < 127 ? static_cast<char>(wc) : '?');
+    }
+    return out;
+}
+
+SubsystemSnapshot take_subsystem_snapshot(uintptr_t base) {
+    SubsystemSnapshot snap;
+    if (base == 0) {
+        return snap;
+    }
+    void* mgs = pgmp::GameContext::instance().main_game_sub();
+    if (mgs != nullptr && ue::is_valid_uobject(base, mgs)) {
+        snap.mgs_bartender = ue::read_mem<void*>(mgs, ue::off::MGS_Bartender);
+    }
+    snap.sms = find_subsystem(base, L"/Script/Bacchus.SearchModeSubsystem");
+    if (snap.sms != nullptr) {
+        snap.sms_player = ue::read_mem<void*>(snap.sms, kSmsSearchModePlayerOffset);
+    }
+    snap.valid = true;
+    return snap;
+}
+
+void check_subsystem_invariants_readonly(uintptr_t base,
+                                         const SubsystemSnapshot& snap,
+                                         StagePresentationFence& fence) {
+    if (base == 0 || !snap.valid) {
+        return;
+    }
+    void* mgs = pgmp::GameContext::instance().main_game_sub();
+    if (mgs != nullptr && ue::is_valid_uobject(base, mgs)) {
+        void* now = ue::read_mem<void*>(mgs, ue::off::MGS_Bartender);
+        if (now != snap.mgs_bartender) {
+            fence.guard_native_mutation(
+                NativeMutationAttempt{NativeMutationKind::SubsystemRegistration,
+                                      "MainGameSubsystem+0xB8 mutated"});
+        }
+    }
+    if (snap.sms != nullptr && ue::is_valid_uobject(base, snap.sms)) {
+        void* now = ue::read_mem<void*>(snap.sms, kSmsSearchModePlayerOffset);
+        if (now != snap.sms_player) {
+            fence.guard_native_mutation(
+                NativeMutationAttempt{NativeMutationKind::SubsystemRegistration,
+                                      "SearchModeSubsystem+0x60 mutated"});
+        }
+    }
+}
+
+bool native_open_level(uintptr_t base, const std::string& map_path) {
+    if (base == 0) {
+        return true;
+    }
+    void* world = get_engine_world(base);
+    if (world == nullptr) {
+        return false;
+    }
+    using FnFNameFromView = uint64_t* (*)(uint64_t*, int32_t, const wchar_t*, int32_t);
+    using FnFStringAssign = ue::FString* (*)(ue::FString*, const wchar_t*);
+    using FnOpenLevel = void (*)(void*, uint64_t, bool, ue::FString*);
+    auto fname_from_view = resolve_fn<FnFNameFromView>(base, kRvaFNameFromView);
+    auto fstring_assign = resolve_fn<FnFStringAssign>(base, kRvaFStringAssign);
+    auto open_level = resolve_fn<FnOpenLevel>(base, kRvaOpenLevel);
+    if (fname_from_view == nullptr || fstring_assign == nullptr || open_level == nullptr) {
+        return false;
+    }
+    const std::wstring wide_map = widen_ascii(map_path);
+    uint64_t level_fname = 0;
+    fname_from_view(&level_fname, static_cast<int32_t>(wide_map.size()), wide_map.c_str(), 1);
+    ue::FString options{};
+    fstring_assign(&options, L"");
+    open_level(world, level_fname, true, &options);
+    return true;
+}
+
+bool native_start_search(uintptr_t base) {
+    if (base == 0) {
+        return true;
+    }
+    void* sms = find_subsystem(base, L"/Script/Bacchus.SearchModeSubsystem");
+    if (!ue::is_valid_uobject(base, sms)) {
+        return false;
+    }
+    using FnStart = void (*)(void*);
+    auto start = resolve_fn<FnStart>(base, kRvaSearchModeStart);
+    if (start == nullptr) {
+        return false;
+    }
+    start(sms);
+    return true;
+}
+
+bool native_start_duel(uintptr_t base) {
+    if (base == 0) {
+        return true;
+    }
+    void* mgs = pgmp::GameContext::instance().main_game_sub();
+    if (!ue::is_valid_uobject(base, mgs)) {
+        return false;
+    }
+    using FnStart = void (*)(void*);
+    auto start = resolve_fn<FnStart>(base, kRvaMainGameStart);
+    if (start == nullptr) {
+        return false;
+    }
+    start(mgs);
+    return true;
+}
+
+bool native_end_duel(uintptr_t base) {
+    if (base == 0) {
+        return false;
+    }
+    void* mgs = pgmp::GameContext::instance().main_game_sub();
+    if (!ue::is_valid_uobject(base, mgs)) {
+        return false;
+    }
+    using FnEnd = void (*)(void*);
+    auto end = resolve_fn<FnEnd>(base, kRvaMainGameEnd);
+    if (end == nullptr) {
+        return false;
+    }
+    end(mgs);
+    return true;
+}
+
+std::string flipbook_object_path(const std::string& asset_path) {
+    std::string path =
+        asset_path.empty() ? std::string(kFamStandbyFrontFlipbook) : asset_path;
+    const size_t slash = path.find_last_of('/');
+    const size_t dot = path.find_last_of('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+        const std::string name =
+            slash == std::string::npos ? path : path.substr(slash + 1);
+        if (!name.empty()) {
+            path += "." + name;
+        }
+    }
+    return path;
+}
+
+std::string flipbook_path_for_id(uint32_t flipbook_id, const std::string& fallback_path) {
+    struct Entry {
+        uint32_t id;
+        const char* path;
+    };
+    static constexpr Entry kEntries[] = {
+        {0u, "/Game/Bacchus/Art/Character/Fam/Animation/PF_FAM_STANDBY_A_TYPEA_FRONT"},
+        {1u, "/Game/Bacchus/Art/Character/Fam/Animation/PF_FAM_STANDBY_A_TYPEA_BACK"},
+        {2u, "/Game/Bacchus/Art/Character/Fam/Animation/PF_FAM_WALK_A_TYPEA_FRONT"},
+        {3u, "/Game/Bacchus/Art/Character/Fam/Animation/PF_FAM_WALK_A_TYPEA_BACK"},
+        {4u, "/Game/Bacchus/Art/Character/Fam/Animation/PF_FAM_CHEER_A_TYPEA_FRONT"},
+        {5u, "/Game/Bacchus/Art/Character/Fam/Animation/PF_FAM_BUST_A_TYPEA_FRONT"},
+    };
+    for (const Entry& entry : kEntries) {
+        if (entry.id == flipbook_id) {
+            return std::string(entry.path);
+        }
+    }
+    return fallback_path.empty() ? std::string(kFamStandbyFrontFlipbook) : fallback_path;
+}
+
+void* resolve_flipbook_asset(uintptr_t base, const std::string& asset_path) {
+    using FnStaticFindObject = void* (*)(void*, void*, const wchar_t*, bool);
+    auto find_object = resolve_fn<FnStaticFindObject>(base, kRvaStaticFindObject);
+    if (find_object == nullptr) {
+        return nullptr;
+    }
+    const std::wstring object_path = widen_ascii(flipbook_object_path(asset_path));
+    void* asset = find_object(nullptr, nullptr, object_path.c_str(), true);
+    if (ue::is_valid_uobject(base, asset)) {
+        return asset;
+    }
+    const std::wstring fallback =
+        widen_ascii(flipbook_object_path(kFamStandbyFrontFlipbook));
+    asset = find_object(nullptr, nullptr, fallback.c_str(), true);
+    return ue::is_valid_uobject(base, asset) ? asset : nullptr;
+}
+
+bool call_set_flipbook(uintptr_t base, void* component, void* flipbook) {
+    if (!ue::is_valid_uobject(base, component) || !ue::is_valid_uobject(base, flipbook)) {
+        return false;
+    }
+    void** vtable = *reinterpret_cast<void***>(component);
+    if (vtable == nullptr) {
+        return false;
+    }
+    using FnSetFlipbook = bool (*)(void*, void*);
+    auto set_flipbook = reinterpret_cast<FnSetFlipbook>(
+        *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(vtable) +
+                                  kPaperFlipbookSetFlipbookSlot));
+    if (set_flipbook == nullptr) {
+        return false;
+    }
+    return set_flipbook(component, flipbook);
+}
+
+bool native_apply_proxy_flipbook(uintptr_t base,
+                                 void* actor,
+                                 const std::string& asset_path) {
+    if (base == 0) {
+        return true;
+    }
+    if (!ue::is_valid_uobject(base, actor)) {
+        return false;
+    }
+    void* component = ue::read_mem<void*>(actor, kActorRootComponentOffset);
+    if (!ue::is_valid_uobject(base, component)) {
+        return false;
+    }
+    void* flipbook = resolve_flipbook_asset(base, asset_path);
+    if (!ue::is_valid_uobject(base, flipbook)) {
+        return false;
+    }
+    return call_set_flipbook(base, component, flipbook);
+}
+
+void* native_spawn_proxy(uintptr_t base,
+                         const AvatarSpec& spec,
+                         const AvatarTransform& transform) {
+    if (base == 0) {
+        return nullptr;
+    }
+    void* world = get_engine_world(base);
+    if (world == nullptr) {
+        return nullptr;
+    }
+    using FnStaticLoadClass = void* (*)(void*, void*, const wchar_t*, const wchar_t*, uint32_t);
+    auto load_class = resolve_fn<FnStaticLoadClass>(base, kRvaStaticLoadClass);
+    void* actor_class = nullptr;
+    if (load_class != nullptr) {
+        actor_class =
+            load_class(nullptr, nullptr, L"/Script/Paper2D.PaperFlipbookActor", nullptr, 0);
+    }
+    if (!ue::is_valid_uobject(base, actor_class)) {
+        using FnStaticFindObject = void* (*)(void*, void*, const wchar_t*, bool);
+        auto find_object = resolve_fn<FnStaticFindObject>(base, kRvaStaticFindObject);
+        if (find_object != nullptr) {
+            actor_class = find_object(nullptr, nullptr,
+                                      L"/Script/Paper2D.PaperFlipbookActor", true);
+        }
+    }
+    if (!ue::is_valid_uobject(base, actor_class)) {
+        return nullptr;
+    }
+    NativeVector location{transform.x, transform.y, transform.z};
+    NativeRotator rotation{0.0, transform.yaw, 0.0};
+    uint8_t spawn_params[0x100] = {};
+    using FnBeginDeferredSpawn =
+        void* (*)(void*, void*, const NativeVector*, const NativeRotator*, const void*);
+    auto begin_spawn = resolve_fn<FnBeginDeferredSpawn>(base, kRvaBeginDeferredSpawn);
+    if (begin_spawn == nullptr) {
+        return nullptr;
+    }
+    void* actor = begin_spawn(world, actor_class, &location, &rotation, spawn_params);
+    if (!ue::is_valid_uobject(base, actor)) {
+        return nullptr;
+    }
+    uint8_t transform_buffer[0x40] = {};
+    using FnFinishSpawning = void* (*)(void*, const void*, bool);
+    auto finish_spawn = resolve_fn<FnFinishSpawning>(base, kRvaFinishSpawning);
+    if (finish_spawn != nullptr) {
+        (void)finish_spawn(actor, transform_buffer, false);
+    }
+    const std::string asset_path = spec.flipbook_asset_path.empty()
+                                       ? std::string(kFamStandbyFrontFlipbook)
+                                       : spec.flipbook_asset_path;
+    (void)native_apply_proxy_flipbook(base, actor, asset_path);
+    return actor;
+}
+
+bool native_update_proxy(uintptr_t base, void* actor, const AvatarTransform& transform) {
+    if (base == 0) {
+        return true;
+    }
+    if (!ue::is_valid_uobject(base, actor)) {
+        return false;
+    }
+    NativeVector location{transform.x, transform.y, transform.z};
+    NativeRotator rotation{0.0, transform.yaw, 0.0};
+    using FnSetTransform =
+        bool (*)(void*, const NativeVector*, const NativeRotator*, bool, void*, int32_t);
+    auto set_transform =
+        resolve_fn<FnSetTransform>(base, kRvaSetActorLocationAndRotation);
+    if (set_transform == nullptr) {
+        return false;
+    }
+    return set_transform(actor, &location, &rotation, false, nullptr, 0);
+}
+
+void native_destroy_proxy(uintptr_t base, void* actor) {
+    if (base == 0 || !ue::is_valid_uobject(base, actor)) {
+        return;
+    }
+    void** vtable = *reinterpret_cast<void***>(actor);
+    if (vtable == nullptr) {
+        return;
+    }
+    using FnDestroyActor = void (*)(void*);
+    auto destroy_actor = reinterpret_cast<FnDestroyActor>(
+        *reinterpret_cast<void**>(reinterpret_cast<uint8_t*>(vtable) +
+                                  kActorK2DestroyActorSlot));
+    if (destroy_actor != nullptr) {
+        destroy_actor(actor);
+    }
+}
+
+bool native_sample_view(uintptr_t base, Vec3& out_location, Rotator& out_rotation) {
+    if (base == 0) {
+        return false;
+    }
+    void* world = get_engine_world(base);
+    if (world == nullptr) {
+        return false;
+    }
+    using FnGetPlayerController = void* (*)(const void*, int32_t);
+    auto get_pc = resolve_fn<FnGetPlayerController>(base, kRvaGetPlayerController);
+    void* pc = get_pc != nullptr ? get_pc(world, 0) : nullptr;
+    if (!ue::is_valid_uobject(base, pc)) {
+        return false;
+    }
+    using FnGetPawn = void* (*)(const void*, int32_t);
+    auto get_pawn = resolve_fn<FnGetPawn>(base, kRvaGetPawn);
+    if (get_pawn != nullptr) {
+        void* pawn = get_pawn(world, 0);
+        if (!ue::is_valid_uobject(base, pawn)) {
+            pawn = get_pawn(pc, 0);
+        }
+        if (!ue::is_valid_uobject(base, pawn)) {
+            return false;
+        }
+    }
+    using FnGetViewPoint = void (*)(const void*, NativeVector*, NativeRotator*);
+    auto get_view = resolve_fn<FnGetViewPoint>(base, kRvaGetPlayerViewPoint);
+    if (get_view == nullptr) {
+        return false;
+    }
+    NativeVector location{};
+    NativeRotator rotation{};
+    get_view(pc, &location, &rotation);
+    out_location = Vec3{location.x, location.y, location.z};
+    out_rotation = Rotator{rotation.pitch, rotation.yaw, rotation.roll};
+    return true;
+}
+
+} // namespace
+
+#endif // _WIN32
+
+NativeStageUe::NativeStageUe(uintptr_t module_base) : module_base_(module_base) {}
+
+NativeStageUe::~NativeStageUe() {
+    if (state_ != StageLifecycleState::Uninitialized) {
+        teardown();
+    }
+}
+
+bool NativeStageUe::reject(const std::string& message) {
+    error_ = message;
+    return false;
+}
+
+void NativeStageUe::clear_bindings() {
+    bound_ = false;
+    cue_sink_attached_ = false;
+    input_sink_attached_ = false;
+}
+
+bool NativeStageUe::prepare(StageMode mode, StageSeatView viewer) {
+    if (state_ != StageLifecycleState::Uninitialized &&
+        state_ != StageLifecycleState::Failed) {
+        return reject("prepare: stage is not uninitialized");
+    }
+    presented_frames_.clear();
+    enqueued_cues_.clear();
+    pending_inputs_.clear();
+    last_frame_ = StageFrame{};
+    has_frame_ = false;
+    clear_bindings();
+    fence_.reset();
+    fence_.set_fencing_active(true);
+    mode_ = mode;
+    viewer_ = viewer;
+    state_ = StageLifecycleState::Prepared;
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::bind() {
+    if (state_ != StageLifecycleState::Prepared) {
+        return reject("bind: stage is not prepared");
+    }
+    bound_ = true;
+    cue_sink_attached_ = true;
+    input_sink_attached_ = true;
+    state_ = StageLifecycleState::Bound;
+    error_.clear();
+#ifdef _WIN32
+    if (module_base_ == 0) {
+        module_base_ = pgmp::GameContext::instance().module_base();
+    }
+    if (module_base_ != 0 && !has_subsystem_snapshot_) {
+        const SubsystemSnapshot snap = take_subsystem_snapshot(module_base_);
+        saved_mgs_bartender_ = snap.mgs_bartender;
+        saved_search_mode_player_ = snap.sms_player;
+        search_mode_subsystem_ = snap.sms;
+        has_subsystem_snapshot_ = snap.valid;
+    }
+#endif
+    return true;
+}
+
+bool NativeStageUe::present(const StageFrame& frame) {
+    if (state_ != StageLifecycleState::Bound &&
+        state_ != StageLifecycleState::Active &&
+        state_ != StageLifecycleState::Paused) {
+        return reject("present: stage is not bound");
+    }
+    if (frame.mode != mode_ || frame.viewer_seat != viewer_) {
+        return reject("present: frame mode or viewer mismatch");
+    }
+    last_frame_ = frame;
+    has_frame_ = true;
+    presented_frames_.push_back(frame);
+    state_ = frame.paused ? StageLifecycleState::Paused : StageLifecycleState::Active;
+#ifdef _WIN32
+    if (module_base_ != 0 && has_subsystem_snapshot_) {
+        const SubsystemSnapshot snap{saved_mgs_bartender_, saved_search_mode_player_,
+                                     search_mode_subsystem_, true};
+        check_subsystem_invariants_readonly(module_base_, snap, fence_);
+    }
+#endif
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::enqueue_cue(const StageCue& cue) {
+    if (state_ != StageLifecycleState::Active) {
+        return reject("enqueue_cue: stage is not active");
+    }
+    StageCue normalized;
+    if (!fence_.allow_cue(cue, normalized)) {
+        error_.clear();
+        return false;
+    }
+    enqueued_cues_.push_back(std::move(normalized));
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::poll_input(StageInputEvent& out) {
+    while (!pending_inputs_.empty()) {
+        const StageInputEvent event = pending_inputs_.front();
+        pending_inputs_.pop_front();
+        if (!has_frame_ || !fence_.input_allowed_now(event, last_frame_, state_)) {
+            continue;
+        }
+        out = event;
+        error_.clear();
+        return true;
+    }
+    return false;
+}
+
+void NativeStageUe::teardown() {
+    state_ = StageLifecycleState::TearingDown;
+    clear_bindings();
+    std::vector<uint64_t> handles;
+    handles.reserve(proxies_.size());
+    for (const auto& entry : proxies_) {
+        handles.push_back(entry.first);
+    }
+    for (uint64_t handle : handles) {
+        destroy_proxy(handle);
+    }
+    proxies_.clear();
+    active_proxy_handle_ = 0;
+#ifdef _WIN32
+    if (started_native_duel_ && module_base_ != 0) {
+        (void)native_end_duel(module_base_);
+    }
+    started_native_duel_ = false;
+    saved_mgs_bartender_ = nullptr;
+    saved_search_mode_player_ = nullptr;
+    search_mode_subsystem_ = nullptr;
+    has_subsystem_snapshot_ = false;
+#endif
+    presented_frames_.clear();
+    enqueued_cues_.clear();
+    pending_inputs_.clear();
+    last_frame_ = StageFrame{};
+    has_frame_ = false;
+    fence_.reset();
+    fence_.set_fencing_active(false);
+    mode_ = StageMode::ModeA_Symmetric;
+    viewer_ = StageSeatView::Host;
+    state_ = StageLifecycleState::Uninitialized;
+    error_.clear();
+}
+
+StageLifecycleState NativeStageUe::state() const {
+    return state_;
+}
+
+const std::string& NativeStageUe::last_error() const {
+    return error_;
+}
+
+std::string NativeStageUe::current_map_path() const {
+#ifdef _WIN32
+    if (module_base_ != 0) {
+        void* world = get_engine_world(module_base_);
+        const std::string name = read_world_map_name(module_base_, world);
+        if (!name.empty()) {
+            return name;
+        }
+    }
+#endif
+    return current_map_;
+}
+
+bool NativeStageUe::is_in_search_mode() const {
+    if (in_search_mode_) {
+        return true;
+    }
+    return current_map_path().find("SearchMode") != std::string::npos;
+}
+
+bool NativeStageUe::is_in_main_game() const {
+    if (in_main_game_) {
+        return true;
+    }
+#ifdef _WIN32
+    if (module_base_ != 0) {
+        void* mgs = pgmp::GameContext::instance().main_game_sub();
+        return ue::is_valid_uobject(module_base_, mgs);
+    }
+#endif
+    return false;
+}
+
+bool NativeStageUe::request_open_level(const std::string& map_path) {
+    last_requested_map_ = map_path;
+    current_map_ = map_path;
+    in_search_mode_ = false;
+    in_main_game_ = false;
+#ifdef _WIN32
+    if (module_base_ != 0) {
+        if (!native_open_level(module_base_, map_path)) {
+            return reject("request_open_level: native OpenLevel failed");
+        }
+    }
+#endif
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::start_guest_search_mode() {
+#ifdef _WIN32
+    if (module_base_ != 0) {
+        if (!native_start_search(module_base_)) {
+            return reject("start_guest_search_mode: SearchModeSubsystem::Start failed");
+        }
+    }
+#endif
+    in_search_mode_ = true;
+    in_main_game_ = false;
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::start_duel_phase() {
+#ifdef _WIN32
+    if (module_base_ != 0) {
+        if (!fence_.guard_native_mutation(
+                NativeMutationAttempt{NativeMutationKind::NativeMatchAdvance,
+                                      "MainGameSubsystem::Start"})) {
+            return reject("start_duel_phase: native match advance blocked by PvP fence");
+        }
+        if (!native_start_duel(module_base_)) {
+            return reject("start_duel_phase: MainGameSubsystem::Start failed");
+        }
+        started_native_duel_ = true;
+    }
+#endif
+    in_main_game_ = true;
+    in_search_mode_ = false;
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::spawn_unregistered_proxy(const AvatarSpec& spec,
+                                             const AvatarTransform& transform,
+                                             uint64_t& out_handle) {
+    void* actor = nullptr;
+#ifdef _WIN32
+    if (module_base_ != 0) {
+        const SubsystemSnapshot snap = take_subsystem_snapshot(module_base_);
+        actor = native_spawn_proxy(module_base_, spec, transform);
+        check_subsystem_invariants_readonly(module_base_, snap, fence_);
+        if (actor == nullptr) {
+            const SubsystemSnapshot baseline = SubsystemSnapshot{
+                saved_mgs_bartender_, saved_search_mode_player_, search_mode_subsystem_,
+                has_subsystem_snapshot_};
+            check_subsystem_invariants_readonly(module_base_, baseline, fence_);
+            return reject("spawn_unregistered_proxy: native spawn failed");
+        }
+    }
+#endif
+    const uint64_t handle = next_proxy_handle_++;
+    ProxyRecord record;
+    record.spec = spec;
+    record.transform = transform;
+    record.flipbook_id = spec.flipbook_id;
+    record.actor = actor;
+    proxies_[handle] = std::move(record);
+    active_proxy_handle_ = handle;
+    ++spawn_count_;
+    out_handle = handle;
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::update_proxy(uint64_t handle,
+                                 const AvatarTransform& transform,
+                                 uint32_t flipbook_id) {
+    auto it = proxies_.find(handle);
+    if (it == proxies_.end()) {
+        return reject("update_proxy: unknown handle");
+    }
+    const uint32_t previous_flipbook_id = it->second.flipbook_id;
+    (void)previous_flipbook_id;
+    it->second.transform = transform;
+    it->second.flipbook_id = flipbook_id;
+#ifdef _WIN32
+    if (module_base_ != 0 && it->second.actor != nullptr) {
+        if (!native_update_proxy(module_base_, it->second.actor, transform)) {
+            return reject("update_proxy: SetActorLocationAndRotation failed");
+        }
+        if (flipbook_id != previous_flipbook_id) {
+            const std::string path =
+                flipbook_path_for_id(flipbook_id, it->second.spec.flipbook_asset_path);
+            (void)native_apply_proxy_flipbook(module_base_, it->second.actor, path);
+        }
+    }
+#endif
+    error_.clear();
+    return true;
+}
+
+void NativeStageUe::destroy_proxy(uint64_t handle) {
+    auto it = proxies_.find(handle);
+    if (it == proxies_.end()) {
+        return;
+    }
+#ifdef _WIN32
+    if (module_base_ != 0 && it->second.actor != nullptr) {
+        native_destroy_proxy(module_base_, it->second.actor);
+    }
+#endif
+    proxies_.erase(it);
+    if (active_proxy_handle_ == handle) {
+        active_proxy_handle_ = proxies_.empty() ? 0 : proxies_.begin()->first;
+    }
+    ++destroy_count_;
+}
+
+bool NativeStageUe::sample_player_view(Vec3& out_location, Rotator& out_rotation) const {
+#ifdef _WIN32
+    if (module_base_ != 0) {
+        return native_sample_view(module_base_, out_location, out_rotation);
+    }
+#endif
+    (void)out_location;
+    (void)out_rotation;
+    return false;
+}
+
+bool NativeStageUe::inject_input(const StageInputEvent& event) {
+    if (!has_frame_ || !fence_.accept_input(event, last_frame_, state_)) {
+        error_.clear();
+        return false;
+    }
+    pending_inputs_.push_back(event);
+    error_.clear();
+    return true;
+}
+
+bool NativeStageUe::simulate_native_mutation(NativeMutationKind kind,
+                                             const std::string& detail) {
+    return fence_.guard_native_mutation(NativeMutationAttempt{kind, detail});
+}
+
+void NativeStageUe::set_world_state_for_recording(const std::string& map_path,
+                                                  bool search_mode,
+                                                  bool main_game) {
+    current_map_ = map_path;
+    in_search_mode_ = search_mode;
+    in_main_game_ = main_game;
+}
+
+uint64_t NativeStageUe::proxy_count() const {
+    return static_cast<uint64_t>(proxies_.size());
+}
+
+bool NativeStageUe::has_proxy(uint64_t handle) const {
+    return proxies_.find(handle) != proxies_.end();
+}
+
+ActiveProxyVisuals NativeStageUe::active_proxy_visuals() const {
+    ActiveProxyVisuals visuals;
+    if (proxies_.empty()) {
+        return visuals;
+    }
+    auto it = active_proxy_handle_ != 0 ? proxies_.find(active_proxy_handle_)
+                                        : proxies_.end();
+    if (it == proxies_.end()) {
+        it = proxies_.begin();
+    }
+    visuals.active = true;
+    visuals.handle = it->first;
+    visuals.spec = it->second.spec;
+    visuals.spec.flipbook_id = it->second.flipbook_id;
+    visuals.flipbook_id = it->second.flipbook_id;
+    visuals.transform = it->second.transform;
+    return visuals;
+}
+
+} // namespace pgmp::pvp

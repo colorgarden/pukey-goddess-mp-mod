@@ -53,6 +53,7 @@ private:
     static bool detour_process_event(void* self, void* function, void* params);
     static void detour_exec_start(void* subsystem, void* stack, void* result);
     static void detour_main_game_end(void* subsystem);
+    static void detour_interact_object(void* interact_obj);
     static void detour_state_transition(void* state_ability);
 
     static void* detour_select_fam_skill(void* subsystem);
@@ -122,6 +123,7 @@ private:
 
     std::unique_ptr<HookRegistry> registry_;
     InlineHook hk_main_game_end_;
+    InlineHook hk_interact_object_;
     std::atomic<bool> initialized_{false};
     std::atomic<bool> hooks_ok_{false};
     std::atomic<bool> mp_session_active_{false};

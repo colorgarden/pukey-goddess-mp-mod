@@ -2,6 +2,7 @@
 #include "game_hooks.hpp"
 
 #include "game_offsets.hpp"
+#include "pvp/pvp_runtime.hpp"
 #include "remote_apply_guard.hpp"
 
 #include <algorithm>
@@ -40,6 +41,7 @@ using FnResetRunState     = void (*)(void*);
 
 constexpr size_t kLogRingMax = 250;
 constexpr uint64_t kSnapshotRefreshIntervalMs = 100;
+constexpr uintptr_t kRvaInteractObjectInteractedImpl = 0x04DC9450u;
 
 std::string join_mod_path(const std::string& dir, const char* file) {
     if (dir.empty()) return std::string(file);
@@ -553,6 +555,25 @@ bool MultiplayerEngine::initialize(uintptr_t module_base, const std::string& mod
         push_log("[MOD] Warning: MainGame_End hook not installed");
     }
 
+    PrologueSpec interact_spec{};
+    interact_spec.id = HookId::Count;
+    interact_spec.name = "ABCS_InteractObject_Interacted";
+    interact_spec.rva = kRvaInteractObjectInteractedImpl;
+    interact_spec.patch_len = 16;
+    const uint8_t interact_expected[16] = {
+        0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B,
+        0xD9, 0xC6, 0x81, 0xEA, 0x02, 0x00, 0x00, 0x01
+    };
+    std::memcpy(interact_spec.expected, interact_expected, sizeof(interact_expected));
+    if (!hk_interact_object_.install_verified(
+            reinterpret_cast<void*>(module_base_ + kRvaInteractObjectInteractedImpl),
+            reinterpret_cast<void*>(&detour_interact_object), interact_spec)) {
+        push_log("[MOD] Warning: ABCS_InteractObject::Interacted hook not installed");
+    }
+
+    pvp::PvpRuntime::instance().set_role(loaded.net.role != Role::Client);
+    pvp::PvpRuntime::instance().initialize(module_base_);
+
     hooks_ok_.store(true);
     ctx.set_hooks_ok(true);
     initialized_.store(true);
@@ -570,6 +591,7 @@ void MultiplayerEngine::shutdown() {
     disconnect_network();
     std::lock_guard<std::mutex> life(lifecycle_mtx_);
     hk_main_game_end_.remove();
+    hk_interact_object_.remove();
     if (registry_) {
         registry_->remove_all();
         registry_.reset();
@@ -581,6 +603,7 @@ void MultiplayerEngine::shutdown() {
     economy_.set_transport(nullptr);
     rules_.set_transport(nullptr);
     status_.clear_pending();
+    pvp::PvpRuntime::instance().shutdown();
 
     hooks_ok_.store(false);
     initialized_.store(false);
@@ -631,6 +654,7 @@ bool MultiplayerEngine::apply_and_start_network(const ModConfig& new_cfg) {
         std::lock_guard<std::mutex> lock(cfg_mtx_);
         cfg_ = new_cfg;
     }
+    pvp::PvpRuntime::instance().set_role(new_cfg.net.role != Role::Client);
     save_config_ini(ini_path_, new_cfg);
 
     if (new_cfg.net.role == Role::Offline) {
@@ -1387,6 +1411,7 @@ void MultiplayerEngine::pump_game_thread() {
     ctx.drain_game_thread_commands();
 
     const uint64_t now = TcpPeer::now_ms();
+    pvp::PvpRuntime::instance().tick_game_thread(now);
     const uint64_t last = last_refresh_ms_.load(std::memory_order_relaxed);
     if (last == 0 || now - last >= kSnapshotRefreshIntervalMs) {
         last_refresh_ms_.store(now, std::memory_order_relaxed);
@@ -1434,6 +1459,15 @@ void MultiplayerEngine::detour_main_game_end(void* subsystem) {
     auto orig = eng.hk_main_game_end_.original<void (*)(void*)>();
     if (orig) orig(subsystem);
     if (eng.initialized_.load()) eng.handle_main_game_end(subsystem);
+}
+
+void MultiplayerEngine::detour_interact_object(void* interact_obj) {
+    MultiplayerEngine& eng = MultiplayerEngine::instance();
+    if (pvp::PvpRuntime::instance().should_block_native_interact()) {
+        return;
+    }
+    auto orig = eng.hk_interact_object_.original<void (*)(void*)>();
+    if (orig) orig(interact_obj);
 }
 
 void MultiplayerEngine::detour_state_transition(void* state_ability) {
