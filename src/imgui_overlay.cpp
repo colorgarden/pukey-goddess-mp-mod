@@ -1357,7 +1357,36 @@ void render_dx12_locked(IDXGISwapChain* sc, ID3D12Device* dev) {
 
 LRESULT CALLBACK overlay_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
-HRESULT WINAPI present_detour(IDXGISwapChain* sc, UINT sync_interval, UINT flags) {
+// ---------------------------------------------------------------------------
+// Steam GameOverlayRenderer 兼容说明
+//
+// Steam 在每个 swapchain 创建后，会把 vtable 槽里的目标函数做 inline hook：
+// 把目标函数开头改成跳转到 Steam 的 Present/ResizeBuffers hook，并把“原函
+// 数”trampoline 存到它自己的全局槽位。若我们的 detour 是普通函数，Steam
+// 会把我们的 detour 也 inline hook，并把原来的真实 Present 顶替成我们函数
+// 序言处的 trampoline；而我们的 g_present_orig 又指向已被 Steam inline hook
+// 的真实 Present，于是两者互相调用导致无限递归 / EXCEPTION_STACK_OVERFLOW
+// (VERSION!present_detour <-> gameoverlayrenderer64)。
+//
+// 这里把每个 detour 的对外入口做成裸函数，首字节为 0xEB（短跳转）:
+// Steam 的 hook 引擎 (GameOverlayRenderer64!0x180080700 起) 遇到 0xEB 开头
+// 的目标会判定无法 hook 并安全跳过，于是 Steam 只 hook 真实 Present，我们
+// 的入口保持原样，调用链变为：
+//   game -> 我们的入口 -> g_present_orig(真实 Present, 已被 Steam hook)
+//        -> Steam hook -> 真实 Present trampoline -> 真正 Present。
+// 同时加入 thread_local 重入保护，避免其他叠加层造成同类栈溢出。
+// ---------------------------------------------------------------------------
+
+thread_local bool g_tls_in_present = false;
+thread_local bool g_tls_in_resize_buffers = false;
+thread_local bool g_tls_in_execute_command_lists = false;
+
+extern "C" HRESULT WINAPI pgmp_present_detour_impl(IDXGISwapChain* sc, UINT sync_interval, UINT flags) {
+    if (g_tls_in_present) return S_OK;
+    g_tls_in_present = true;
+    struct PresentScopeGuard {
+        ~PresentScopeGuard() { g_tls_in_present = false; }
+    } scope_guard;
     if (!g_stop.load() && sc) {
         std::lock_guard<std::mutex> lk(g_render_mtx);
         if (!g_stop.load()) {
@@ -1380,8 +1409,19 @@ HRESULT WINAPI present_detour(IDXGISwapChain* sc, UINT sync_interval, UINT flags
     return orig ? orig(sc, sync_interval, flags) : E_FAIL;
 }
 
-HRESULT WINAPI resize_buffers_detour(IDXGISwapChain* sc, UINT buffer_count, UINT width,
-                                     UINT height, DXGI_FORMAT format, UINT flags) {
+extern "C" __attribute__((naked)) HRESULT WINAPI pgmp_present_detour(
+        IDXGISwapChain*, UINT, UINT) {
+    __asm__ volatile(".byte 0xeb, 0x00\n\tjmp pgmp_present_detour_impl\n\t");
+}
+
+extern "C" HRESULT WINAPI pgmp_resize_buffers_detour_impl(
+        IDXGISwapChain* sc, UINT buffer_count, UINT width,
+        UINT height, DXGI_FORMAT format, UINT flags) {
+    if (g_tls_in_resize_buffers) return S_OK;
+    g_tls_in_resize_buffers = true;
+    struct ResizeScopeGuard {
+        ~ResizeScopeGuard() { g_tls_in_resize_buffers = false; }
+    } scope_guard;
     if (!g_stop.load()) {
         std::lock_guard<std::mutex> lk(g_render_mtx);
         if (g_state.api == RenderApi::Dx12) {
@@ -1401,9 +1441,19 @@ HRESULT WINAPI resize_buffers_detour(IDXGISwapChain* sc, UINT buffer_count, UINT
     return orig ? orig(sc, buffer_count, width, height, format, flags) : E_FAIL;
 }
 
-void STDMETHODCALLTYPE execute_command_lists_detour(ID3D12CommandQueue* queue,
-                                                    UINT num_lists,
-                                                    ID3D12CommandList* const* lists) {
+extern "C" __attribute__((naked)) HRESULT WINAPI pgmp_resize_buffers_detour(
+        IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT) {
+    __asm__ volatile(".byte 0xeb, 0x00\n\tjmp pgmp_resize_buffers_detour_impl\n\t");
+}
+
+extern "C" void STDMETHODCALLTYPE pgmp_execute_command_lists_detour_impl(
+        ID3D12CommandQueue* queue, UINT num_lists,
+        ID3D12CommandList* const* lists) {
+    if (g_tls_in_execute_command_lists) return;
+    g_tls_in_execute_command_lists = true;
+    struct ExecuteScopeGuard {
+        ~ExecuteScopeGuard() { g_tls_in_execute_command_lists = false; }
+    } scope_guard;
     if (queue && !g_stop.load()) {
         const D3D12_COMMAND_QUEUE_DESC desc = queue->GetDesc();
         if (desc.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
@@ -1416,6 +1466,11 @@ void STDMETHODCALLTYPE execute_command_lists_detour(ID3D12CommandQueue* queue,
     }
     ExecuteCommandListsFn orig = g_execute_orig;
     if (orig) orig(queue, num_lists, lists);
+}
+
+extern "C" __attribute__((naked)) void STDMETHODCALLTYPE pgmp_execute_command_lists_detour(
+        ID3D12CommandQueue*, UINT, ID3D12CommandList* const*) {
+    __asm__ volatile(".byte 0xeb, 0x00\n\tjmp pgmp_execute_command_lists_detour_impl\n\t");
 }
 
 bool patch_vtable_slot(void** slot, void* replacement, void** original) {
@@ -1445,34 +1500,47 @@ bool restore_vtable_slot(void** slot, void* expected, void* original) {
 
 bool install_swapchain_hooks_from_vtable(void** vtable) {
     std::lock_guard<std::mutex> lk(g_vtable_mtx);
-    void* orig_present = nullptr;
-    if (!patch_vtable_slot(vtable + kPresentSlot,
-                           reinterpret_cast<void*>(&present_detour), &orig_present)) {
+    if (!vtable) return false;
+    void* const self_present = reinterpret_cast<void*>(&pgmp_present_detour);
+    void* const self_resize = reinterpret_cast<void*>(&pgmp_resize_buffers_detour);
+    void* const cur_present = vtable[kPresentSlot];
+    void* const cur_resize = vtable[kResizeBuffersSlot];
+    if (!cur_present || !cur_resize) return false;
+    if (cur_present != self_present && !g_present_orig) {
+        g_present_orig = reinterpret_cast<PresentFn>(cur_present);
+    }
+    if (cur_resize != self_resize && !g_resize_orig) {
+        g_resize_orig = reinterpret_cast<ResizeBuffersFn>(cur_resize);
+    }
+    if (!g_present_orig || !g_resize_orig) return false;
+    if (!patch_vtable_slot(vtable + kPresentSlot, self_present, nullptr)) {
         return false;
     }
-    if (!g_present_orig) g_present_orig = reinterpret_cast<PresentFn>(orig_present);
-
-    void* orig_resize = nullptr;
-    if (!patch_vtable_slot(vtable + kResizeBuffersSlot,
-                           reinterpret_cast<void*>(&resize_buffers_detour), &orig_resize)) {
-        restore_vtable_slot(vtable + kPresentSlot,
-                            reinterpret_cast<void*>(&present_detour),
+    if (!patch_vtable_slot(vtable + kResizeBuffersSlot, self_resize, nullptr)) {
+        restore_vtable_slot(vtable + kPresentSlot, self_present,
                             reinterpret_cast<void*>(g_present_orig));
         return false;
     }
-    if (!g_resize_orig) g_resize_orig = reinterpret_cast<ResizeBuffersFn>(orig_resize);
     g_swapchain_vtable = vtable;
     return true;
 }
 
 bool install_queue_hook_from_vtable(void** vtable) {
     std::lock_guard<std::mutex> lk(g_vtable_mtx);
-    void* orig_exec = nullptr;
-    if (!patch_vtable_slot(vtable + kExecuteCommandListsSlot,
-                           reinterpret_cast<void*>(&execute_command_lists_detour), &orig_exec)) {
+    if (!vtable) return false;
+    void* const self_exec = reinterpret_cast<void*>(&pgmp_execute_command_lists_detour);
+    void* const cur_exec = vtable[kExecuteCommandListsSlot];
+    if (!cur_exec) return false;
+    if (cur_exec == self_exec) {
+        g_cmdqueue_vtable = vtable;
+        return g_execute_orig != nullptr;
+    }
+    if (!g_execute_orig) {
+        g_execute_orig = reinterpret_cast<ExecuteCommandListsFn>(cur_exec);
+    }
+    if (!patch_vtable_slot(vtable + kExecuteCommandListsSlot, self_exec, nullptr)) {
         return false;
     }
-    if (!g_execute_orig) g_execute_orig = reinterpret_cast<ExecuteCommandListsFn>(orig_exec);
     g_cmdqueue_vtable = vtable;
     return true;
 }
@@ -1482,18 +1550,18 @@ void restore_vtable_hooks() {
     if (g_swapchain_vtable) {
         if (g_present_orig) {
             restore_vtable_slot(g_swapchain_vtable + kPresentSlot,
-                                reinterpret_cast<void*>(&present_detour),
+                                reinterpret_cast<void*>(&pgmp_present_detour),
                                 reinterpret_cast<void*>(g_present_orig));
         }
         if (g_resize_orig) {
             restore_vtable_slot(g_swapchain_vtable + kResizeBuffersSlot,
-                                reinterpret_cast<void*>(&resize_buffers_detour),
+                                reinterpret_cast<void*>(&pgmp_resize_buffers_detour),
                                 reinterpret_cast<void*>(g_resize_orig));
         }
     }
     if (g_cmdqueue_vtable && g_execute_orig) {
         restore_vtable_slot(g_cmdqueue_vtable + kExecuteCommandListsSlot,
-                            reinterpret_cast<void*>(&execute_command_lists_detour),
+                            reinterpret_cast<void*>(&pgmp_execute_command_lists_detour),
                             reinterpret_cast<void*>(g_execute_orig));
     }
 }

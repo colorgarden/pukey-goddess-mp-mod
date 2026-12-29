@@ -18,20 +18,32 @@
 // ============================================================================
 namespace {
 
-HMODULE g_real_version = nullptr;
+std::atomic<HMODULE> g_real_version{nullptr};
 HMODULE g_self_module  = nullptr;
 
 void load_real_version_dll() {
-    if (g_real_version) return;
+    if (g_real_version.load(std::memory_order_acquire)) return;
+    static thread_local bool loading = false;
+    if (loading) return;
+    loading = true;
     wchar_t sys_dir[MAX_PATH]{};
     GetSystemDirectoryW(sys_dir, MAX_PATH);
     std::wstring full = std::wstring(sys_dir) + L"\\version.dll";
-    g_real_version = LoadLibraryW(full.c_str());
+    HMODULE loaded = LoadLibraryW(full.c_str());
+    HMODULE expected = nullptr;
+    if (!g_real_version.compare_exchange_strong(expected, loaded, std::memory_order_acq_rel)) {
+        if (loaded) FreeLibrary(loaded);
+    }
+    loading = false;
 }
 
 FARPROC resolve_ver(const char* name) {
-    if (!g_real_version) load_real_version_dll();
-    return g_real_version ? GetProcAddress(g_real_version, name) : nullptr;
+    HMODULE real = g_real_version.load(std::memory_order_acquire);
+    if (!real) {
+        load_real_version_dll();
+        real = g_real_version.load(std::memory_order_acquire);
+    }
+    return real ? GetProcAddress(real, name) : nullptr;
 }
 
 std::string get_module_dir(HMODULE mod) {
@@ -223,7 +235,6 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
     if (fdwReason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinstDLL);
         g_self_module = hinstDLL;
-        load_real_version_dll();
         install_early_save_redirect_from_dllmain(hinstDLL);
         if (!g_bootstrapped.exchange(true)) {
             HANDLE th = CreateThread(nullptr, 0, mod_bootstrap_thread, nullptr, 0, nullptr);
@@ -234,9 +245,9 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         if (lpvReserved == nullptr) {
             pgmp::stop_ui_thread();
             pgmp::MultiplayerEngine::instance().shutdown();
-            if (g_real_version) {
-                FreeLibrary(g_real_version);
-                g_real_version = nullptr;
+            HMODULE real = g_real_version.exchange(nullptr, std::memory_order_acq_rel);
+            if (real) {
+                FreeLibrary(real);
             }
         }
     }
