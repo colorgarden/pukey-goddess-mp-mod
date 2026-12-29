@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -580,6 +581,13 @@ class ReleaseZipDllLayoutTest(unittest.TestCase):
             self.assertIsNotNone(found)
             self.assertEqual(Path(found).resolve(), dll.resolve())
             self.assertIn("根目录", label)
+
+    def test_interactive_options_do_not_prompt_for_role_or_network(self):
+        args = installer.build_parser().parse_args([])
+        original = (args.mode, args.host, args.port, args.name, args.save_mode)
+        with mock.patch("builtins.input", side_effect=AssertionError("should not prompt")):
+            installer.prompt_install_options(args)
+        self.assertEqual((args.mode, args.host, args.port, args.name, args.save_mode), original)
 
 
 if __name__ == "__main__":

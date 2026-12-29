@@ -479,6 +479,7 @@ function Invoke-Install {
 
     Write-Host ""
     Write-Ok "《$AppNameCn》联机 Mod 安装完成！"
+    Write-Info "启动游戏进入 3D 探索大厅后按 F8：先在「PvP房间与规则」配置规则，再到「联机大厅」选择 房主/客机、IP、端口 并点击「启动 / 连接」。"
     Write-Info "启动游戏后按 F8 打开联机面板，按 F9 强制同步。"
     Write-Info "⚠️  当前为 Pre-Alpha 版本，联机功能可能不稳定，请自行备份存档。"
     return 0
@@ -622,29 +623,9 @@ function Start-InteractiveMenu([string]$SteamRootValue = '') {
             $found = @(Get-GameDirs $roots)
             if ($found.Count -gt 0) { Write-Info "检测到游戏目录: $($found[0])" }
 
-            $modeInput = Read-Host "联机模式 host=主机 / client=客户端 [host]"
-            $modeValue = if ([string]::IsNullOrWhiteSpace($modeInput)) { 'host' } else { $modeInput.Trim().ToLowerInvariant() }
-            if ($modeValue -notin @('host', 'client')) { Write-Warn "无效模式，保留默认值 host"; $modeValue = 'host' }
-            $hostInput = Read-Host "主机地址 [127.0.0.1]"
-            $hostValue = if ([string]::IsNullOrWhiteSpace($hostInput)) { '127.0.0.1' } else { $hostInput.Trim() }
-            $portInput = Read-Host "TCP 端口 [$DefaultPort]"
-            $portValue = $DefaultPort
-            if (-not [string]::IsNullOrWhiteSpace($portInput)) {
-                $parsed = 0
-                if ([int]::TryParse($portInput.Trim(), [ref]$parsed) -and $parsed -ge 1 -and $parsed -le 65535) {
-                    $portValue = $parsed
-                } else {
-                    Write-Warn "端口无效，使用默认值 $DefaultPort"
-                }
-            }
-            $nameInput = Read-Host "玩家名称 [Player]"
-            $nameValue = if ([string]::IsNullOrWhiteSpace($nameInput)) { 'Player' } else { $nameInput.Trim() }
-            $saveInput = Read-Host "存档模式 redirect=隔离存档 / block=禁止写入 [redirect]"
-            $saveValue = if ([string]::IsNullOrWhiteSpace($saveInput)) { 'redirect' } else { $saveInput.Trim().ToLowerInvariant() }
-            if ($saveValue -notin @('redirect', 'block')) { Write-Warn "无效存档模式，保留默认值 redirect"; $saveValue = 'redirect' }
-
+            Write-Info "联机模式（房主/客机）、主机 IP、端口、玩家昵称与存档隔离均可在游戏内按 F8 →「联机大厅」页签随时修改并保存，安装时无需选择。"
             if (Ask-YesNo "确认安装联机 Mod？" $true) {
-                $null = Invoke-Install -Roots $roots -GameDirValue $GameDir -DllValue $Dll -ModeValue $modeValue -HostValue $hostValue -PortValue $portValue -NameValue $nameValue -SaveModeValue $saveValue -Overwrite:$OverwriteConfig -Interactive
+                $null = Invoke-Install -Roots $roots -GameDirValue $GameDir -DllValue $Dll -ModeValue $Mode -HostValue $HostAddress -PortValue $Port -NameValue $PlayerName -SaveModeValue $SaveMode -Overwrite:$OverwriteConfig -Interactive
             } else {
                 Write-Info "已取消安装。"
             }

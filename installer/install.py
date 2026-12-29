@@ -775,28 +775,10 @@ def resolve_roots(args):
 
 def prompt_install_options(args):
     print("")
-    print_info("请配置联机参数（直接回车使用默认值）")
-    mode = input_with_default("联机模式 host=主机 / client=客户端", args.mode).strip().lower()
-    if mode in ("host", "client"):
-        args.mode = mode
-    else:
-        print_warn("无效模式，保留默认值 %s" % args.mode)
-    args.host = input_with_default("主机地址", args.host)
-    port_text = input_with_default("TCP 端口", str(args.port))
-    try:
-        port_value = int(port_text)
-        if 1 <= port_value <= 65535:
-            args.port = port_value
-        else:
-            print_warn("端口超出范围，保留默认值 %d" % args.port)
-    except ValueError:
-        print_warn("端口格式无效，保留默认值 %d" % args.port)
-    args.name = input_with_default("玩家名称", args.name)
-    save_mode = input_with_default("存档模式 redirect=隔离存档 / block=禁止写入", args.save_mode).strip().lower()
-    if save_mode in ("redirect", "block"):
-        args.save_mode = save_mode
-    else:
-        print_warn("无效存档模式，保留默认值 %s" % args.save_mode)
+    print_info(
+        "联机模式（房主/客机）、主机 IP、端口、玩家昵称与存档隔离均可在游戏内按 F8 →"
+        "「联机大厅」页签随时修改并保存，安装时无需选择。"
+    )
 
 
 def perform_install(args, interactive=False):
@@ -880,6 +862,10 @@ def perform_install(args, interactive=False):
 
     print("")
     print_ok("《%s》联机 Mod 安装完成！" % APP_NAME_CN)
+    print_info(
+        "启动游戏进入 3D 探索大厅后按 F8：先在「PvP房间与规则」配置规则，"
+        "再到「联机大厅」选择 房主/客机、IP、端口 并点击「启动 / 连接」。"
+    )
     print_info("启动游戏后按 F8 打开联机面板，按 F9 强制同步。")
     print_info("⚠️  当前为 Pre-Alpha 版本，联机功能可能不稳定，请自行备份存档。")
     return 0
