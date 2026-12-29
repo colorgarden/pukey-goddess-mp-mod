@@ -250,7 +250,7 @@ SubsystemSnapshot take_subsystem_snapshot(uintptr_t base) {
     if (mgs != nullptr && ue::is_valid_uobject(base, mgs)) {
         snap.mgs_bartender = ue::read_mem<void*>(mgs, ue::off::MGS_Bartender);
     }
-    snap.sms = find_subsystem(base, L"/Script/Bacchus.SearchModeSubsystem");
+    snap.sms = find_subsystem(base, L"/Script/Bacchus.BCS_SearchModeSubsystem");
     if (snap.sms != nullptr) {
         snap.sms_player = ue::read_mem<void*>(snap.sms, kSmsSearchModePlayerOffset);
     }
@@ -332,7 +332,7 @@ bool native_start_search(uintptr_t base) {
     if (base == 0) {
         return true;
     }
-    void* sms = find_subsystem(base, L"/Script/Bacchus.SearchModeSubsystem");
+    void* sms = find_subsystem(base, L"/Script/Bacchus.BCS_SearchModeSubsystem");
     if (!ue::is_valid_uobject(base, sms)) {
         return false;
     }
