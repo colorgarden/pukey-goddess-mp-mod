@@ -2,7 +2,9 @@
 #include "native_stage_ue.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <string>
 #include <utility>
 #include <vector>
@@ -19,8 +21,7 @@ namespace pgmp::pvp {
 
 namespace {
 
-constexpr uintptr_t kRvaGEngine = 0x089A1348;
-constexpr uintptr_t kRvaGetWorldFromContextObject = 0x0304A500;
+constexpr uintptr_t kRvaGWorld = 0x0899E630;
 constexpr uintptr_t kRvaUWorldGetMapName = 0x02FAF260;
 constexpr uintptr_t kRvaOpenLevel = 0x02892CF0;
 constexpr uintptr_t kRvaFNameFromView = 0x01304220;
@@ -54,6 +55,30 @@ struct NativeRotator {
     double roll = 0.0;
 };
 
+struct NativeStringView {
+    const wchar_t* data = nullptr;
+    int32_t size = 0;
+    int32_t capacity_hint = 0;
+};
+
+struct NativeTransform {
+    double rot_x = 0.0;
+    double rot_y = 0.0;
+    double rot_z = 0.0;
+    double rot_w = 1.0;
+    double loc_x = 0.0;
+    double loc_y = 0.0;
+    double loc_z = 0.0;
+    double loc_pad = 0.0;
+    double scale_x = 1.0;
+    double scale_y = 1.0;
+    double scale_z = 1.0;
+    double scale_pad = 0.0;
+};
+
+static_assert(sizeof(NativeStringView) == 0x10);
+static_assert(sizeof(NativeTransform) == 0x60);
+
 struct SubsystemSnapshot {
     void* mgs_bartender = nullptr;
     void* sms_player = nullptr;
@@ -85,17 +110,41 @@ std::wstring widen_ascii(const std::string& text) {
     return out;
 }
 
+NativeStringView make_string_view(const wchar_t* text) {
+    NativeStringView view{};
+    if (text != nullptr) {
+        view.data = text;
+        view.size = static_cast<int32_t>(std::wcslen(text));
+    }
+    return view;
+}
+
+void* static_find_object_view(uintptr_t base, const wchar_t* data, int32_t size) {
+    if (base == 0 || data == nullptr || size < 0) {
+        return nullptr;
+    }
+    using FnStaticFindObject = void* (*)(void*, void*, const NativeStringView*, bool);
+    auto find_object = resolve_fn<FnStaticFindObject>(base, kRvaStaticFindObject);
+    if (find_object == nullptr) {
+        return nullptr;
+    }
+    const NativeStringView view{data, size, 0};
+    return find_object(nullptr, nullptr, &view, true);
+}
+
+void* static_find_object(uintptr_t base, const wchar_t* text) {
+    if (text == nullptr) {
+        return nullptr;
+    }
+    return static_find_object_view(
+        base, text, static_cast<int32_t>(std::wcslen(text)));
+}
+
 void* find_subsystem(uintptr_t base, const wchar_t* class_path) {
     if (base == 0 || class_path == nullptr) {
         return nullptr;
     }
-    using FnStaticFindObject = void* (*)(void*, void*, const wchar_t*, bool);
-    auto find_object =
-        resolve_fn<FnStaticFindObject>(base, kRvaStaticFindObject);
-    if (find_object == nullptr) {
-        return nullptr;
-    }
-    void* cls = find_object(nullptr, nullptr, class_path, true);
+    void* cls = static_find_object(base, class_path);
     if (!ue::is_valid_uobject(base, cls)) {
         return nullptr;
     }
@@ -118,7 +167,11 @@ void* find_subsystem(uintptr_t base, const wchar_t* class_path) {
         if ((static_cast<uint32_t>(item.Flags) & 0x10200000u) != 0) {
             continue;
         }
-        if (reinterpret_cast<const ue::UObject*>(item.Object)->ClassPrivate == cls) {
+        const ue::UObject* obj = reinterpret_cast<const ue::UObject*>(item.Object);
+        if ((obj->ObjectFlags & 0x00000010) != 0) {
+            continue;
+        }
+        if (obj->ClassPrivate == cls) {
             return item.Object;
         }
     }
@@ -129,17 +182,7 @@ void* get_engine_world(uintptr_t base) {
     if (base == 0) {
         return nullptr;
     }
-    void* engine = read_global_ptr(base, kRvaGEngine);
-    if (!ue::is_valid_uobject(base, engine)) {
-        return nullptr;
-    }
-    using FnGetWorld = void* (*)(const void*, int32_t);
-    auto get_world =
-        resolve_fn<FnGetWorld>(base, kRvaGetWorldFromContextObject);
-    if (get_world == nullptr) {
-        return nullptr;
-    }
-    void* world = get_world(engine, 0);
+    void* world = read_global_ptr(base, kRvaGWorld);
     return ue::is_valid_uobject(base, world) ? world : nullptr;
 }
 
@@ -147,20 +190,21 @@ std::string read_world_map_name(uintptr_t base, void* world) {
     if (base == 0 || !ue::is_valid_uobject(base, world)) {
         return std::string();
     }
-    using FnGetMapName = void (*)(ue::FString*, const void*);
+    using FnGetMapName = ue::FString* (*)(const void*, ue::FString*);
     auto get_map_name = resolve_fn<FnGetMapName>(base, kRvaUWorldGetMapName);
     if (get_map_name == nullptr) {
         return std::string();
     }
     ue::FString name{};
-    get_map_name(&name, world);
-    if (name.Data.Data == nullptr || name.Data.Num <= 1 || name.Data.Num > 512) {
+    const ue::FString* returned = get_map_name(world, &name);
+    const ue::FString& map_name = returned != nullptr ? *returned : name;
+    if (map_name.Data.Data == nullptr || map_name.Data.Num <= 1 || map_name.Data.Num > 512) {
         return std::string();
     }
     std::string out;
-    out.reserve(static_cast<size_t>(name.Data.Num));
-    for (int32_t i = 0; i < name.Data.Num - 1; ++i) {
-        const wchar_t wc = name.Data.Data[i];
+    out.reserve(static_cast<size_t>(map_name.Data.Num));
+    for (int32_t i = 0; i < map_name.Data.Num - 1; ++i) {
+        const wchar_t wc = map_name.Data.Data[i];
         out.push_back(wc >= 32 && wc < 127 ? static_cast<char>(wc) : '?');
     }
     return out;
@@ -242,12 +286,12 @@ bool native_start_search(uintptr_t base) {
     if (!ue::is_valid_uobject(base, sms)) {
         return false;
     }
-    using FnStart = void (*)(void*);
+    using FnStart = void (*)(void*, bool, bool);
     auto start = resolve_fn<FnStart>(base, kRvaSearchModeStart);
     if (start == nullptr) {
         return false;
     }
-    start(sms);
+    start(sms, false, false);
     return true;
 }
 
@@ -259,12 +303,12 @@ bool native_start_duel(uintptr_t base) {
     if (!ue::is_valid_uobject(base, mgs)) {
         return false;
     }
-    using FnStart = void (*)(void*);
+    using FnStart = bool (*)(void*, bool);
     auto start = resolve_fn<FnStart>(base, kRvaMainGameStart);
     if (start == nullptr) {
         return false;
     }
-    start(mgs);
+    (void)start(mgs, true);
     return true;
 }
 
@@ -322,19 +366,19 @@ std::string flipbook_path_for_id(uint32_t flipbook_id, const std::string& fallba
 }
 
 void* resolve_flipbook_asset(uintptr_t base, const std::string& asset_path) {
-    using FnStaticFindObject = void* (*)(void*, void*, const wchar_t*, bool);
-    auto find_object = resolve_fn<FnStaticFindObject>(base, kRvaStaticFindObject);
-    if (find_object == nullptr) {
+    if (base == 0) {
         return nullptr;
     }
     const std::wstring object_path = widen_ascii(flipbook_object_path(asset_path));
-    void* asset = find_object(nullptr, nullptr, object_path.c_str(), true);
+    void* asset = static_find_object_view(
+        base, object_path.c_str(), static_cast<int32_t>(object_path.size()));
     if (ue::is_valid_uobject(base, asset)) {
         return asset;
     }
     const std::wstring fallback =
         widen_ascii(flipbook_object_path(kFamStandbyFrontFlipbook));
-    asset = find_object(nullptr, nullptr, fallback.c_str(), true);
+    asset = static_find_object_view(
+        base, fallback.c_str(), static_cast<int32_t>(fallback.size()));
     return ue::is_valid_uobject(base, asset) ? asset : nullptr;
 }
 
@@ -386,42 +430,48 @@ void* native_spawn_proxy(uintptr_t base,
     if (world == nullptr) {
         return nullptr;
     }
-    using FnStaticLoadClass = void* (*)(void*, void*, const wchar_t*, const wchar_t*, uint32_t);
+    const NativeStringView class_view =
+        make_string_view(L"/Script/Paper2D.PaperFlipbookActor");
+    const NativeStringView empty_view = make_string_view(L"");
+    using FnStaticLoadClass =
+        void* (*)(void*, void*, const NativeStringView*, const NativeStringView*, uint32_t,
+                  void*);
     auto load_class = resolve_fn<FnStaticLoadClass>(base, kRvaStaticLoadClass);
     void* actor_class = nullptr;
     if (load_class != nullptr) {
-        actor_class =
-            load_class(nullptr, nullptr, L"/Script/Paper2D.PaperFlipbookActor", nullptr, 0);
+        actor_class = load_class(nullptr, nullptr, &class_view, &empty_view, 0, nullptr);
     }
     if (!ue::is_valid_uobject(base, actor_class)) {
-        using FnStaticFindObject = void* (*)(void*, void*, const wchar_t*, bool);
-        auto find_object = resolve_fn<FnStaticFindObject>(base, kRvaStaticFindObject);
-        if (find_object != nullptr) {
-            actor_class = find_object(nullptr, nullptr,
-                                      L"/Script/Paper2D.PaperFlipbookActor", true);
-        }
+        actor_class = static_find_object(base, L"/Script/Paper2D.PaperFlipbookActor");
     }
     if (!ue::is_valid_uobject(base, actor_class)) {
         return nullptr;
     }
-    NativeVector location{transform.x, transform.y, transform.z};
-    NativeRotator rotation{0.0, transform.yaw, 0.0};
-    uint8_t spawn_params[0x100] = {};
+
+    NativeTransform native_transform{};
+    const double half_yaw = static_cast<double>(transform.yaw) * (3.14159265358979323846 / 360.0);
+    native_transform.rot_z = std::sin(half_yaw);
+    native_transform.rot_w = std::cos(half_yaw);
+    native_transform.loc_x = static_cast<double>(transform.x);
+    native_transform.loc_y = static_cast<double>(transform.y);
+    native_transform.loc_z = static_cast<double>(transform.z);
+
     using FnBeginDeferredSpawn =
-        void* (*)(void*, void*, const NativeVector*, const NativeRotator*, const void*);
+        void* (*)(void*, const void*, const NativeTransform*, uint8_t, void*, uint8_t);
     auto begin_spawn = resolve_fn<FnBeginDeferredSpawn>(base, kRvaBeginDeferredSpawn);
     if (begin_spawn == nullptr) {
         return nullptr;
     }
-    void* actor = begin_spawn(world, actor_class, &location, &rotation, spawn_params);
+    void* actor_class_ref = actor_class;
+    void* actor = begin_spawn(world, &actor_class_ref, &native_transform, 1, nullptr, 1);
     if (!ue::is_valid_uobject(base, actor)) {
         return nullptr;
     }
-    uint8_t transform_buffer[0x40] = {};
-    using FnFinishSpawning = void* (*)(void*, const void*, bool);
+    using FnFinishSpawning =
+        void* (*)(void*, const NativeTransform*, bool, void*, uint8_t);
     auto finish_spawn = resolve_fn<FnFinishSpawning>(base, kRvaFinishSpawning);
     if (finish_spawn != nullptr) {
-        (void)finish_spawn(actor, transform_buffer, false);
+        (void)finish_spawn(actor, &native_transform, false, nullptr, 0);
     }
     const std::string asset_path = spec.flipbook_asset_path.empty()
                                        ? std::string(kFamStandbyFrontFlipbook)
@@ -483,10 +533,7 @@ bool native_sample_view(uintptr_t base, Vec3& out_location, Rotator& out_rotatio
     using FnGetPawn = void* (*)(const void*, int32_t);
     auto get_pawn = resolve_fn<FnGetPawn>(base, kRvaGetPawn);
     if (get_pawn != nullptr) {
-        void* pawn = get_pawn(world, 0);
-        if (!ue::is_valid_uobject(base, pawn)) {
-            pawn = get_pawn(pc, 0);
-        }
+        void* pawn = get_pawn(pc, 0);
         if (!ue::is_valid_uobject(base, pawn)) {
             return false;
         }
