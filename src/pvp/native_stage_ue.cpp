@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <cwchar>
 #include <string>
@@ -61,7 +62,7 @@ struct NativeStringView {
     int32_t capacity_hint = 0;
 };
 
-struct NativeTransform {
+struct alignas(16) NativeTransform {
     double rot_x = 0.0;
     double rot_y = 0.0;
     double rot_z = 0.0;
@@ -424,14 +425,30 @@ bool native_apply_proxy_flipbook(uintptr_t base,
     return call_set_flipbook(base, component, flipbook);
 }
 
+std::string hex_ptr(const void* ptr) {
+    char buf[32]{};
+    std::snprintf(buf, sizeof(buf), "0x%llx",
+                  static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(ptr)));
+    return std::string(buf);
+}
+
+std::string hex_u32(uint32_t value) {
+    char buf[16]{};
+    std::snprintf(buf, sizeof(buf), "0x%08x", value);
+    return std::string(buf);
+}
+
 void* native_spawn_proxy(uintptr_t base,
                          const AvatarSpec& spec,
-                         const AvatarTransform& transform) {
+                         const AvatarTransform& transform,
+                         std::string* out_error) {
     if (base == 0) {
+        if (out_error) *out_error = "module base is zero";
         return nullptr;
     }
     void* world = get_engine_world(base);
     if (world == nullptr) {
+        if (out_error) *out_error = "GWorld is null";
         return nullptr;
     }
     const NativeStringView class_view =
@@ -446,10 +463,15 @@ void* native_spawn_proxy(uintptr_t base,
         actor_class = load_class(nullptr, nullptr, &class_view, &empty_view, 0, nullptr);
     }
     if (!ue::is_valid_uobject(base, actor_class)) {
+        const void* loaded = actor_class;
         actor_class = static_find_object(base, L"/Script/Paper2D.PaperFlipbookActor");
-    }
-    if (!ue::is_valid_uobject(base, actor_class)) {
-        return nullptr;
+        if (!ue::is_valid_uobject(base, actor_class)) {
+            if (out_error) {
+                *out_error = "class lookup failed (StaticLoadClass=" + hex_ptr(loaded) +
+                             ", StaticFindObject=" + hex_ptr(actor_class) + ")";
+            }
+            return nullptr;
+        }
     }
 
     NativeTransform native_transform{};
@@ -464,11 +486,18 @@ void* native_spawn_proxy(uintptr_t base,
         void* (*)(void*, const void*, const NativeTransform*, uint8_t, void*, uint8_t);
     auto begin_spawn = resolve_fn<FnBeginDeferredSpawn>(base, kRvaBeginDeferredSpawn);
     if (begin_spawn == nullptr) {
+        if (out_error) *out_error = "BeginDeferredActorSpawnFromClass unresolved";
         return nullptr;
     }
     void* actor_class_ref = actor_class;
+    const uint32_t class_flags = ue::read_mem<uint32_t>(actor_class, 0xd8);
     void* actor = begin_spawn(world, &actor_class_ref, &native_transform, 1, nullptr, 1);
     if (!ue::is_valid_uobject(base, actor)) {
+        if (out_error) {
+            *out_error = "BeginDeferredActorSpawnFromClass returned " + hex_ptr(actor) +
+                         " (world=" + hex_ptr(world) + ", class=" + hex_ptr(actor_class) +
+                         ", class_flags=" + hex_u32(class_flags) + ")";
+        }
         return nullptr;
     }
     using FnFinishSpawning =
@@ -811,14 +840,17 @@ bool NativeStageUe::spawn_unregistered_proxy(const AvatarSpec& spec,
 #ifdef _WIN32
     if (module_base_ != 0) {
         const SubsystemSnapshot snap = take_subsystem_snapshot(module_base_);
-        actor = native_spawn_proxy(module_base_, spec, transform);
+        std::string spawn_error;
+        actor = native_spawn_proxy(module_base_, spec, transform, &spawn_error);
         check_subsystem_invariants_readonly(module_base_, snap, fence_);
         if (actor == nullptr) {
             const SubsystemSnapshot baseline = SubsystemSnapshot{
                 saved_mgs_bartender_, saved_search_mode_player_, search_mode_subsystem_,
                 has_subsystem_snapshot_};
             check_subsystem_invariants_readonly(module_base_, baseline, fence_);
-            return reject("spawn_unregistered_proxy: native spawn failed");
+            return reject("spawn_unregistered_proxy: " +
+                          (spawn_error.empty() ? std::string("native spawn failed")
+                                               : spawn_error));
         }
     }
 #endif
