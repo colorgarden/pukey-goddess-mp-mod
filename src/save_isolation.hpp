@@ -29,10 +29,12 @@ public:
 
     static SaveIsolation& instance();
 
+    bool enable_early_iat_redirect(uintptr_t module_base);
     bool enable_protection(uintptr_t module_base);
     void disable_protection(uintptr_t module_base);
 
     bool is_protection_active() const;
+    bool is_iat_firewall_active() const;
     uint64_t blocked_save_count() const;
     uint64_t blocked_file_write_count() const;
     uint64_t redirected_file_op_count() const;
@@ -93,6 +95,8 @@ private:
     mutable std::mutex lifecycle_mtx_;
     mutable std::mutex settings_mtx_;
     std::atomic<bool> active_{false};
+    std::atomic<bool> iat_installed_{false};
+    std::atomic<bool> hooks_installed_{false};
     std::atomic<uint64_t> blocked_saves_{0};
     std::atomic<uint64_t> blocked_file_writes_{0};
     std::atomic<uint64_t> redirected_file_ops_{0};

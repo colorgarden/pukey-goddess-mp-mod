@@ -216,6 +216,10 @@ void test_locallow_actual_game_saves() {
                     L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\SystemData.sav");
     expect_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\GameData.sav.tmp",
                     L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\GameData.sav.tmp");
+    expect_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\GAMEDATA.SAV",
+                    L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\GAMEDATA.SAV");
+    expect_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\*.sav",
+                    L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\*.sav");
     expect_no_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\steam_autocloud.vdf");
     expect_no_redirect(L"C:\\users\\steamuser\\AppData\\LocalLow\\AllianceArts\\PUKEY_GODDESS_SHOT_TRICK\\SaveGames_MP\\GameData.sav");
     PGMP_ASSERT(blocks(game_sav, write_req()));

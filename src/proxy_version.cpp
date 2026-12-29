@@ -3,8 +3,10 @@
 #endif
 #include <windows.h>
 
+#include "config.hpp"
 #include "game_hooks.hpp"
 #include "game_offsets.hpp"
+#include "save_isolation.hpp"
 #include "ui_window.hpp"
 
 #include <atomic>
@@ -71,12 +73,43 @@ DWORD WINAPI mod_bootstrap_thread(LPVOID) {
         return 0;
     }
 
-    // Wait briefly so early CRT & static initializers finish before hooking
-    Sleep(1500);
+    // Wait briefly so early CRT & static initializers finish before inline hooking
+    Sleep(300);
 
     pgmp::MultiplayerEngine::instance().initialize(base, dir);
     pgmp::start_ui_thread();
     return 0;
+}
+
+void install_early_save_redirect_from_dllmain(HMODULE self_mod) {
+    char exe_path[MAX_PATH]{};
+    GetModuleFileNameA(nullptr, exe_path, MAX_PATH);
+    std::string exe_str(exe_path);
+    if (exe_str.find("Win64-Shipping") == std::string::npos) {
+        return;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleA(nullptr));
+    if (!is_expected_game_pe(base)) {
+        return;
+    }
+
+    // Read pukey_mp.ini before the game executes WinMain so SaveGames_MP redirection
+    // is active BEFORE UE reads SystemData.sav / GameData.sav!
+    const std::string dir = get_module_dir(self_mod);
+    const std::string ini_path = dir + "\\pukey_mp.ini";
+    const pgmp::ModConfig early_cfg = pgmp::load_config_ini(ini_path);
+    if (!early_cfg.save_guard) {
+        return;
+    }
+    std::wstring mp_folder;
+    mp_folder.reserve(early_cfg.mp_save_folder.size());
+    for (unsigned char ch : early_cfg.mp_save_folder) {
+        mp_folder.push_back(static_cast<wchar_t>(ch));
+    }
+    auto& iso = pgmp::SaveIsolation::instance();
+    iso.set_mode(early_cfg.save_mode);
+    iso.set_mp_save_folder(mp_folder.empty() ? L"SaveGames_MP" : mp_folder);
+    iso.enable_early_iat_redirect(base);
 }
 
 } // namespace
@@ -191,6 +224,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
         DisableThreadLibraryCalls(hinstDLL);
         g_self_module = hinstDLL;
         load_real_version_dll();
+        install_early_save_redirect_from_dllmain(hinstDLL);
         if (!g_bootstrapped.exchange(true)) {
             HANDLE th = CreateThread(nullptr, 0, mod_bootstrap_thread, nullptr, 0, nullptr);
             if (th) CloseHandle(th);

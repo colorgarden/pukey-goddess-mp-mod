@@ -249,6 +249,9 @@ void test_protection_lifecycle_and_sandbox_accessor() {
     PGMP_ASSERT(&const_isolation.sandbox() == &sandbox);
     PGMP_ASSERT(!sandbox.has_snapshot());
 
+    PGMP_ASSERT(isolation.enable_early_iat_redirect(0));
+    PGMP_ASSERT(isolation.is_iat_firewall_active());
+    PGMP_ASSERT(isolation.is_protection_active());
     PGMP_ASSERT(isolation.enable_protection(0));
     PGMP_ASSERT(isolation.is_protection_active());
     PGMP_ASSERT(isolation.enable_protection(0));
@@ -256,6 +259,7 @@ void test_protection_lifecycle_and_sandbox_accessor() {
 
     isolation.disable_protection(0);
     PGMP_ASSERT(!isolation.is_protection_active());
+    PGMP_ASSERT(!isolation.is_iat_firewall_active());
     isolation.disable_protection(0);
     PGMP_ASSERT(!isolation.is_protection_active());
 

@@ -572,7 +572,21 @@ bool MultiplayerEngine::initialize(uintptr_t module_base, const std::string& mod
     }
 
     pvp::PvpRuntime::instance().set_role(loaded.net.role != Role::Client);
+    pvp::PvpRuntime::instance().configure_defaults(
+        loaded.net.player_name, loaded.net.host, loaded.net.port);
     pvp::PvpRuntime::instance().initialize(module_base_);
+
+    if (loaded.save_guard) {
+        SaveIsolation::instance().set_mode(loaded.save_mode);
+        SaveIsolation::instance().set_mp_save_folder(ascii_to_wide(loaded.mp_save_folder));
+        if (SaveIsolation::instance().enable_protection(module_base_)) {
+            save_guard_active_.store(true);
+            ctx.set_save_guard_active(true);
+            push_log("[SAVE] Always-on isolated MP save active: " + loaded.mp_save_folder);
+        } else {
+            push_log("[SAVE] Warning: failed to enable startup save isolation");
+        }
+    }
 
     hooks_ok_.store(true);
     ctx.set_hooks_ok(true);
@@ -604,6 +618,8 @@ void MultiplayerEngine::shutdown() {
     rules_.set_transport(nullptr);
     status_.clear_pending();
     pvp::PvpRuntime::instance().shutdown();
+    SaveIsolation::instance().disable_protection(module_base_);
+    save_guard_active_.store(false);
 
     hooks_ok_.store(false);
     initialized_.store(false);
@@ -655,7 +671,22 @@ bool MultiplayerEngine::apply_and_start_network(const ModConfig& new_cfg) {
         cfg_ = new_cfg;
     }
     pvp::PvpRuntime::instance().set_role(new_cfg.net.role != Role::Client);
+    pvp::PvpRuntime::instance().configure_defaults(
+        new_cfg.net.player_name, new_cfg.net.host, new_cfg.net.port);
     save_config_ini(ini_path_, new_cfg);
+
+    if (new_cfg.save_guard) {
+        SaveIsolation::instance().set_mode(new_cfg.save_mode);
+        SaveIsolation::instance().set_mp_save_folder(ascii_to_wide(new_cfg.mp_save_folder));
+        if (SaveIsolation::instance().enable_protection(module_base_)) {
+            save_guard_active_.store(true);
+            GameContext::instance().set_save_guard_active(true);
+        }
+    } else if (save_guard_active_.load()) {
+        SaveIsolation::instance().disable_protection(module_base_);
+        save_guard_active_.store(false);
+        GameContext::instance().set_save_guard_active(false);
+    }
 
     if (new_cfg.net.role == Role::Offline) {
         life.unlock();
@@ -703,11 +734,6 @@ bool MultiplayerEngine::apply_and_start_network(const ModConfig& new_cfg) {
     if (!started) {
         push_log("[NET] Failed to start network (role requested)");
         session_generation_.fetch_add(1);
-        if (!was_mp && save_guard_active_.load()) {
-            SaveIsolation::instance().disable_protection(module_base_);
-            save_guard_active_.store(false);
-            GameContext::instance().set_save_guard_active(false);
-        }
         mp_session_active_.store(was_mp);
         update_meta_in_context(false);
         return false;
@@ -732,7 +758,9 @@ void MultiplayerEngine::enqueue_restore_and_clear() {
         SyncSouls::instance().set_transport(&net_);
         status_.clear_pending();
         ctx.set_net_status("offline");
-        ctx.set_save_guard_active(false);
+        const bool keep_guard =
+            SaveIsolation::instance().is_protection_active() || save_guard_active_.load();
+        ctx.set_save_guard_active(keep_guard);
         ctx.set_fair_pvp(false);
         ctx.set_waiting_peer(false, "");
         update_meta_in_context(true);
@@ -743,6 +771,11 @@ void MultiplayerEngine::enqueue_restore_and_clear() {
 void MultiplayerEngine::disconnect_network() {
     std::unique_lock<std::mutex> life(lifecycle_mtx_);
     const bool was_mp = mp_session_active_.exchange(false);
+    bool keep_save_guard = true;
+    {
+        std::lock_guard<std::mutex> lock(cfg_mtx_);
+        keep_save_guard = cfg_.save_guard;
+    }
     const bool guard_active =
         SaveIsolation::instance().is_protection_active() || save_guard_active_.load();
 
@@ -762,22 +795,25 @@ void MultiplayerEngine::disconnect_network() {
     match_id_.store(0);
     session_generation_.fetch_add(1);
 
-    save_guard_active_.store(false);
     fair_pvp_active_.store(false);
     GameContext& ctx = GameContext::instance();
     ctx.set_net_status("offline");
-    ctx.set_save_guard_active(false);
     ctx.set_fair_pvp(false);
     ctx.set_waiting_peer(false, "");
 
-    if (was_mp || guard_active) {
+    if (was_mp) {
         enqueue_restore_and_clear();
     }
-    if (guard_active) {
+    if (!keep_save_guard && guard_active) {
         SaveIsolation::instance().disable_protection(module_base_);
+        save_guard_active_.store(false);
+        ctx.set_save_guard_active(false);
+    } else if (keep_save_guard && guard_active) {
+        save_guard_active_.store(true);
+        ctx.set_save_guard_active(true);
     }
     update_meta_in_context(false);
-    push_log("[MOD] Disconnected (Offline mode)");
+    push_log("[MOD] Disconnected (Offline mode; isolated save kept active)");
 }
 
 void MultiplayerEngine::force_resync() {

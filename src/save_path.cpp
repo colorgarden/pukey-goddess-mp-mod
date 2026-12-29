@@ -247,18 +247,7 @@ bool find_locallow_save_file(const std::vector<std::wstring>& segments,
                              std::wstring_view mp_folder,
                              size_t& insert_idx) {
     if (segments.size() < 3) return false;
-    const std::wstring& name = segments.back();
-    const bool ends_sav = ends_with_sav(segments);
-    bool ends_tmp = false;
-    if (!ends_sav && name.size() >= 8) {
-        constexpr wchar_t suffix[] = L".sav.tmp";
-        const size_t off = name.size() - 8;
-        ends_tmp = true;
-        for (size_t i = 0; i < 8; ++i) {
-            if (name[off + i] != suffix[i]) { ends_tmp = false; break; }
-        }
-    }
-    if (!ends_sav && !ends_tmp) return false;
+    if (!is_sav_or_tmp_name(segments.back())) return false;
     std::wstring lower_folder;
     lower_folder.reserve(mp_folder.size());
     for (wchar_t c : mp_folder) lower_folder.push_back(to_ascii_lower(c));

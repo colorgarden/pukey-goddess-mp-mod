@@ -654,63 +654,118 @@ void SaveIsolation::restore_iat_firewall() {
 
 #endif
 
-bool SaveIsolation::enable_protection(uintptr_t module_base) {
+bool SaveIsolation::enable_early_iat_redirect(uintptr_t module_base) {
     std::lock_guard<std::mutex> lock(lifecycle_mtx_);
-    if (active_.load(std::memory_order_acquire)) return true;
+    if (iat_installed_.load(std::memory_order_acquire)) {
+        active_.store(true, std::memory_order_release);
+        return true;
+    }
 
     module_base_ = module_base;
-    blocked_saves_.store(0, std::memory_order_relaxed);
-    blocked_file_writes_.store(0, std::memory_order_relaxed);
-    redirected_file_ops_.store(0, std::memory_order_relaxed);
-
 #ifdef _WIN32
-    iat_slots_.clear();
-    create_file_w_original_ = nullptr;
-    create_file_2_original_ = nullptr;
-    delete_file_w_original_ = nullptr;
-    move_file_w_original_ = nullptr;
-    replace_file_w_original_ = nullptr;
-    get_file_attributes_w_original_ = nullptr;
-    get_file_attributes_ex_w_original_ = nullptr;
-    find_first_file_w_original_ = nullptr;
-    create_directory_w_original_ = nullptr;
     if (module_base != 0) {
-        auto registry = std::make_unique<HookRegistry>(module_base);
-        if (!registry->add(HookId::Progress_AsyncSaveInternal,
-                           reinterpret_cast<void*>(&SaveIsolation::detour_async_save_internal)) ||
-            !registry->add(HookId::Progress_DeleteSaveData,
-                           reinterpret_cast<void*>(&SaveIsolation::detour_delete_save_data)) ||
-            !registry->add(HookId::Progress_SaveSkillToSave,
-                           reinterpret_cast<void*>(&SaveIsolation::detour_save_skill_to_save))) {
-            return false;
-        }
-
-        registry_ = std::move(registry);
+        iat_slots_.clear();
+        create_file_w_original_ = nullptr;
+        create_file_2_original_ = nullptr;
+        delete_file_w_original_ = nullptr;
+        move_file_w_original_ = nullptr;
+        replace_file_w_original_ = nullptr;
+        get_file_attributes_w_original_ = nullptr;
+        get_file_attributes_ex_w_original_ = nullptr;
+        find_first_file_w_original_ = nullptr;
+        create_directory_w_original_ = nullptr;
         g_active_isolation.store(this, std::memory_order_release);
-
-        if (!registry_->install_all()) {
-            registry_.reset();
-            g_active_isolation.store(nullptr, std::memory_order_release);
-            return false;
-        }
-
-        uint8_t* ach = reinterpret_cast<uint8_t*>(
-            module_base + ue::rva::Achievement_IsDisabled);
-        if (!apply_achievement_patch(ach, true)) {
-            registry_.reset();
-            g_active_isolation.store(nullptr, std::memory_order_release);
-            return false;
-        }
-
         if (!install_iat_firewall(module_base)) {
-            apply_achievement_patch(ach, false);
-            registry_.reset();
             g_active_isolation.store(nullptr, std::memory_order_release);
             return false;
         }
     }
 #endif
+    iat_installed_.store(true, std::memory_order_release);
+    active_.store(true, std::memory_order_release);
+    return true;
+}
 
+bool SaveIsolation::enable_protection(uintptr_t module_base) {
+    std::lock_guard<std::mutex> lock(lifecycle_mtx_);
+    const bool already_iat = iat_installed_.load(std::memory_order_acquire);
+    const bool already_hooks = hooks_installed_.load(std::memory_order_acquire);
+    if (active_.load(std::memory_order_acquire) && already_iat && already_hooks) {
+        return true;
+    }
+
+    if (module_base != 0) {
+        module_base_ = module_base;
+    }
+    if (!already_iat && !already_hooks) {
+        blocked_saves_.store(0, std::memory_order_relaxed);
+        blocked_file_writes_.store(0, std::memory_order_relaxed);
+        redirected_file_ops_.store(0, std::memory_order_relaxed);
+    }
+
+#ifdef _WIN32
+    const uintptr_t base = module_base != 0 ? module_base : module_base_;
+    if (base != 0) {
+        g_active_isolation.store(this, std::memory_order_release);
+
+        if (!already_hooks) {
+            auto registry = std::make_unique<HookRegistry>(base);
+            if (!registry->add(HookId::Progress_AsyncSaveInternal,
+                               reinterpret_cast<void*>(&SaveIsolation::detour_async_save_internal)) ||
+                !registry->add(HookId::Progress_DeleteSaveData,
+                               reinterpret_cast<void*>(&SaveIsolation::detour_delete_save_data)) ||
+                !registry->add(HookId::Progress_SaveSkillToSave,
+                               reinterpret_cast<void*>(&SaveIsolation::detour_save_skill_to_save))) {
+                return false;
+            }
+
+            registry_ = std::move(registry);
+            if (!registry_->install_all()) {
+                registry_.reset();
+                if (!already_iat) g_active_isolation.store(nullptr, std::memory_order_release);
+                return false;
+            }
+
+            uint8_t* ach = reinterpret_cast<uint8_t*>(
+                base + ue::rva::Achievement_IsDisabled);
+            if (!apply_achievement_patch(ach, true)) {
+                registry_->remove_all();
+                registry_.reset();
+                if (!already_iat) g_active_isolation.store(nullptr, std::memory_order_release);
+                return false;
+            }
+        }
+
+        if (!already_iat) {
+            iat_slots_.clear();
+            create_file_w_original_ = nullptr;
+            create_file_2_original_ = nullptr;
+            delete_file_w_original_ = nullptr;
+            move_file_w_original_ = nullptr;
+            replace_file_w_original_ = nullptr;
+            get_file_attributes_w_original_ = nullptr;
+            get_file_attributes_ex_w_original_ = nullptr;
+            find_first_file_w_original_ = nullptr;
+            create_directory_w_original_ = nullptr;
+            if (!install_iat_firewall(base)) {
+                if (!already_hooks) {
+                    uint8_t* ach = reinterpret_cast<uint8_t*>(
+                        base + ue::rva::Achievement_IsDisabled);
+                    apply_achievement_patch(ach, false);
+                    if (registry_) {
+                        registry_->remove_all();
+                        registry_.reset();
+                    }
+                }
+                g_active_isolation.store(nullptr, std::memory_order_release);
+                return false;
+            }
+        }
+    }
+#endif
+
+    iat_installed_.store(true, std::memory_order_release);
+    hooks_installed_.store(true, std::memory_order_release);
     active_.store(true, std::memory_order_release);
     return true;
 }
@@ -721,7 +776,7 @@ void SaveIsolation::disable_protection(uintptr_t module_base) {
 #ifdef _WIN32
     restore_iat_firewall();
     const uintptr_t base = module_base != 0 ? module_base : module_base_;
-    if (base != 0) {
+    if (base != 0 && hooks_installed_.load(std::memory_order_acquire)) {
         uint8_t* ach = reinterpret_cast<uint8_t*>(base + ue::rva::Achievement_IsDisabled);
         apply_achievement_patch(ach, false);
     }
@@ -733,12 +788,18 @@ void SaveIsolation::disable_protection(uintptr_t module_base) {
 
     (void)module_base;
     module_base_ = 0;
+    iat_installed_.store(false, std::memory_order_release);
+    hooks_installed_.store(false, std::memory_order_release);
     active_.store(false, std::memory_order_release);
     g_active_isolation.store(nullptr, std::memory_order_release);
 }
 
 bool SaveIsolation::is_protection_active() const {
     return active_.load(std::memory_order_acquire);
+}
+
+bool SaveIsolation::is_iat_firewall_active() const {
+    return iat_installed_.load(std::memory_order_acquire);
 }
 
 uint64_t SaveIsolation::blocked_save_count() const {
