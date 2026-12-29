@@ -51,6 +51,9 @@ public:
                       bool* invalidated_invite = nullptr);
     bool apply_preset(FairPreset preset, std::string* err = nullptr,
                       bool* invalidated_invite = nullptr);
+    bool apply_room_preset(PvpMode mode, const FairProfile& profile,
+                           std::string* err = nullptr,
+                           bool* invalidated_invite = nullptr);
 
     bool lock_for_invite();
     bool lock_for_match();

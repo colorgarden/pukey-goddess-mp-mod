@@ -7,6 +7,7 @@
 #include "match_mirror.hpp"
 #include "native_stage_ue.hpp"
 #include "room_model.hpp"
+#include "room_presets.hpp"
 #include "session_recovery.hpp"
 #include "stage_api.hpp"
 #include "stage_director.hpp"
@@ -69,6 +70,9 @@ public:
 
     RoomModel& room_model();
     const RoomModel& room_model() const;
+    RoomPresetStore& preset_store() { return preset_store_; }
+    const RoomPresetStore& preset_store() const { return preset_store_; }
+    void set_preset_file_path(const std::string& path);
 
     bool start_local_pvp_preview_or_match(uint32_t match_id, uint64_t seed);
     void tick_game_thread(uint64_t now_ms);
@@ -158,6 +162,7 @@ private:
     uintptr_t module_base_ = 0;
 
     RoomModel room_model_;
+    RoomPresetStore preset_store_;
     DefaultEffectExecutor executor_;
     NativeStageUe native_stage_ue_;
     StageDirector stage_director_;

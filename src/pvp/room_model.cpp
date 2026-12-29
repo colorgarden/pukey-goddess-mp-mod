@@ -97,6 +97,33 @@ bool RoomModel::apply_preset(FairPreset preset, std::string* err, bool* invalida
     return set_profile(preset_profile(preset), err, invalidated_invite);
 }
 
+bool RoomModel::apply_room_preset(PvpMode mode, const FairProfile& profile, std::string* err,
+                                  bool* invalidated_invite) {
+    if (mode != PvpMode::ModeA_Symmetric && mode != PvpMode::ModeB_ClientFam) {
+        if (invalidated_invite != nullptr) {
+            *invalidated_invite = false;
+        }
+        return fail(err, "invalid pvp mode");
+    }
+    if (!validate_fair_profile(profile, err)) {
+        if (invalidated_invite != nullptr) {
+            *invalidated_invite = false;
+        }
+        return false;
+    }
+    if (!allow_edit(invalidated_invite, err)) {
+        return false;
+    }
+    config_.mode = mode;
+    config_.profile = profile;
+    config_.profile_hash = compute_fair_profile_hash(config_.profile);
+    ++config_.settings_revision;
+    if (err != nullptr) {
+        err->clear();
+    }
+    return true;
+}
+
 bool RoomModel::lock_for_invite() {
     if (lock_state_ == RoomLockState::LockedByMatch) {
         return false;

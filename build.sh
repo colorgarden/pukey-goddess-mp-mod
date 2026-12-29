@@ -79,6 +79,7 @@ CORE_SRC_RELS=(
     src/pvp/pvp_runtime.cpp
     src/pvp/fair_profile.cpp
     src/pvp/room_model.cpp
+    src/pvp/room_presets.cpp
     src/pvp/room_ui.cpp
     src/pvp/aim_math.cpp
     src/pvp/invite_controller.cpp
@@ -280,6 +281,7 @@ append_existing WIN_SOURCES \
     src/pvp/pvp_runtime.cpp \
     src/pvp/fair_profile.cpp \
     src/pvp/room_model.cpp \
+    src/pvp/room_presets.cpp \
     src/pvp/room_ui.cpp \
     src/pvp/aim_math.cpp \
     src/pvp/invite_controller.cpp \

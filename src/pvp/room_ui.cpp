@@ -2,6 +2,7 @@
 #include "room_ui.hpp"
 
 #include "duel_catalog.hpp"
+#include "room_presets.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -216,6 +217,94 @@ void edit_profile_widgets(FairProfile& profile, bool& changed) {
     }
 }
 
+void render_custom_presets_section(RoomModel& model, RoomPresetStore* presets,
+                                   std::string* err, bool* invalidated_invite,
+                                   bool& changed) {
+    if (presets == nullptr) {
+        return;
+    }
+    if (!ImGui::CollapsingHeader(u8"自定义规则预设（保存/加载）",
+                                 ImGuiTreeNodeFlags_DefaultOpen)) {
+        return;
+    }
+    ImGui::TextDisabled(u8"保存当前「对局模式 + FairPvP 全部参数」，下次可一键加载");
+    ImGui::SetNextItemWidth(260.0f);
+    ImGui::InputText(u8"预设名称", presets->name_input, sizeof(presets->name_input));
+    ImGui::SameLine();
+    if (ImGui::Button(u8"保存当前为预设")) {
+        std::string save_err;
+        if (presets->save(presets->name_input, model.mode(), model.profile(), &save_err)) {
+            presets->ui_status = std::string(u8"已保存预设: ") + presets->name_input;
+            presets->ui_status_error = false;
+        } else {
+            presets->ui_status = std::string(u8"保存失败: ") +
+                                 (save_err.empty() ? std::string(u8"未知错误") : save_err);
+            presets->ui_status_error = true;
+        }
+    }
+    if (!presets->ui_status.empty()) {
+        ImGui::TextColored(
+            presets->ui_status_error ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+                                     : ImVec4(0.55f, 0.90f, 0.65f, 1.0f),
+            "%s", presets->ui_status.c_str());
+    }
+
+    const std::vector<CustomRoomPreset>& list = presets->presets();
+    if (list.empty()) {
+        ImGui::TextDisabled(u8"暂无自定义预设（输入名称后点击「保存当前为预设」）");
+        return;
+    }
+    int load_index = -1;
+    int delete_index = -1;
+    for (size_t i = 0; i < list.size(); ++i) {
+        const CustomRoomPreset& preset = list[i];
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::SmallButton(u8"加载")) {
+            load_index = static_cast<int>(i);
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted(preset.name.c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("(%s)",
+                            preset.mode == PvpMode::ModeB_ClientFam ? u8"模式B" : u8"模式A");
+        ImGui::SameLine();
+        if (ImGui::SmallButton(u8"删除")) {
+            delete_index = static_cast<int>(i);
+        }
+        ImGui::PopID();
+    }
+
+    if (load_index >= 0 && static_cast<size_t>(load_index) < list.size()) {
+        const CustomRoomPreset selected = list[static_cast<size_t>(load_index)];
+        std::string load_err;
+        if (model.apply_room_preset(selected.mode, selected.profile, &load_err,
+                                    invalidated_invite)) {
+            changed = true;
+            presets->ui_status = std::string(u8"已加载预设: ") + selected.name;
+            presets->ui_status_error = false;
+        } else {
+            if (err != nullptr) {
+                *err = load_err;
+            }
+            presets->ui_status = std::string(u8"加载失败: ") +
+                                 (load_err.empty() ? std::string(u8"未知错误") : load_err);
+            presets->ui_status_error = true;
+        }
+    }
+    if (delete_index >= 0 && static_cast<size_t>(delete_index) < list.size()) {
+        const std::string removed = list[static_cast<size_t>(delete_index)].name;
+        std::string delete_err;
+        if (presets->erase(removed, &delete_err)) {
+            presets->ui_status = std::string(u8"已删除预设: ") + removed;
+            presets->ui_status_error = false;
+        } else {
+            presets->ui_status = std::string(u8"删除失败: ") +
+                                 (delete_err.empty() ? std::string(u8"未知错误") : delete_err);
+            presets->ui_status_error = true;
+        }
+    }
+}
+
 #endif // PGMP_ROOM_UI_HAS_IMGUI
 
 } // namespace
@@ -277,7 +366,7 @@ std::vector<std::string> build_room_summary_lines(const RoomModel& model, bool i
 }
 
 bool render_room_settings_ui(RoomModel& model, bool is_host, std::string* err,
-                             bool* invalidated_invite) {
+                             bool* invalidated_invite, RoomPresetStore* presets) {
     if (invalidated_invite != nullptr) {
         *invalidated_invite = false;
     }
@@ -342,6 +431,8 @@ bool render_room_settings_ui(RoomModel& model, bool is_host, std::string* err,
     if (profile_changed && model.set_profile(draft, err, invalidated_invite)) {
         changed = true;
     }
+    ImGui::Separator();
+    render_custom_presets_section(model, presets, err, invalidated_invite, changed);
     if (!can_edit) {
         ImGui::EndDisabled();
     }
@@ -358,6 +449,7 @@ bool render_room_settings_ui(RoomModel& model, bool is_host, std::string* err,
     (void)model;
     (void)is_host;
     (void)err;
+    (void)presets;
     return false;
 #endif
 }

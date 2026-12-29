@@ -3,11 +3,13 @@
 #include "../src/pgmpx/wire.hpp"
 #include "../src/pvp/fair_profile.hpp"
 #include "../src/pvp/room_model.hpp"
+#include "../src/pvp/room_presets.hpp"
 #include "../src/pvp/room_ui.hpp"
 #include "test_support.hpp"
 
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -516,6 +518,112 @@ void test_summary_lines() {
 
 } // namespace
 
+void test_custom_preset_store() {
+    const std::filesystem::path file =
+        std::filesystem::temp_directory_path() / "pgmp_room_presets_test.ini";
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+
+    RoomPresetStore store(file.string());
+    std::string err;
+    PGMP_ASSERT(store.load(&err));
+    PGMP_ASSERT(store.presets().empty());
+
+    const FairProfile custom = make_custom_profile();
+    PGMP_ASSERT(store.save(u8"我的规则", PvpMode::ModeB_ClientFam, custom, &err));
+    PGMP_ASSERT_EQ(store.presets().size(), size_t{1});
+    PGMP_ASSERT_EQ(store.presets()[0].name, std::string(u8"我的规则"));
+    PGMP_ASSERT_EQ(store.presets()[0].mode, PvpMode::ModeB_ClientFam);
+    PGMP_ASSERT(store.presets()[0].profile == custom);
+
+    FairProfile second = make_full_unlock_preset();
+    second.enabled = false;
+    PGMP_ASSERT(store.save(u8"我的规则", PvpMode::ModeA_Symmetric, second, &err));
+    PGMP_ASSERT_EQ(store.presets().size(), size_t{1});
+    PGMP_ASSERT_EQ(store.presets()[0].mode, PvpMode::ModeA_Symmetric);
+    PGMP_ASSERT(store.presets()[0].profile == second);
+
+    PGMP_ASSERT(store.save(u8"快攻规则", PvpMode::ModeB_ClientFam, custom, &err));
+    PGMP_ASSERT_EQ(store.presets().size(), size_t{2});
+
+    RoomPresetStore reloaded(file.string());
+    PGMP_ASSERT(reloaded.load(&err));
+    PGMP_ASSERT_EQ(reloaded.presets().size(), size_t{2});
+    PGMP_ASSERT_EQ(reloaded.presets()[0].name, std::string(u8"我的规则"));
+    PGMP_ASSERT_EQ(reloaded.presets()[0].mode, PvpMode::ModeA_Symmetric);
+    PGMP_ASSERT(reloaded.presets()[0].profile == second);
+    PGMP_ASSERT_EQ(reloaded.presets()[1].name, std::string(u8"快攻规则"));
+    PGMP_ASSERT_EQ(reloaded.presets()[1].mode, PvpMode::ModeB_ClientFam);
+    PGMP_ASSERT(reloaded.presets()[1].profile == custom);
+
+    FairProfile invalid = custom;
+    invalid.starting_coins = 5000;
+    PGMP_ASSERT(!store.save(u8"坏预设", PvpMode::ModeA_Symmetric, invalid, &err));
+    PGMP_ASSERT(!err.empty());
+    err.clear();
+    PGMP_ASSERT(!store.save("   ", PvpMode::ModeA_Symmetric, custom, &err));
+    PGMP_ASSERT(!err.empty());
+    PGMP_ASSERT_EQ(store.presets().size(), size_t{2});
+
+    std::string long_name;
+    for (int i = 0; i < 80; ++i) {
+        long_name.push_back('A');
+    }
+    PGMP_ASSERT(store.save("  \t" + long_name + "\n", PvpMode::ModeA_Symmetric, custom, &err));
+    PGMP_ASSERT_EQ(store.presets().size(), size_t{3});
+    PGMP_ASSERT_EQ(store.presets()[2].name.size(), RoomPresetStore::kMaxNameBytes);
+
+    RoomModel model;
+    PGMP_ASSERT(model.set_mode(PvpMode::ModeA_Symmetric));
+    PGMP_ASSERT(model.lock_for_invite());
+    bool invalidated = false;
+    PGMP_ASSERT(model.apply_room_preset(PvpMode::ModeB_ClientFam, custom, &err, &invalidated));
+    PGMP_ASSERT(invalidated);
+    PGMP_ASSERT_EQ(model.mode(), PvpMode::ModeB_ClientFam);
+    PGMP_ASSERT(model.profile() == custom);
+    PGMP_ASSERT_EQ(model.profile_hash(), compute_fair_profile_hash(custom));
+    PGMP_ASSERT(!model.apply_room_preset(PvpMode::ModeA_Symmetric, invalid, &err, &invalidated));
+    PGMP_ASSERT(!err.empty());
+
+    PGMP_ASSERT(store.erase(u8"快攻规则", &err));
+    PGMP_ASSERT_EQ(store.presets().size(), size_t{2});
+    RoomPresetStore after_delete(file.string());
+    PGMP_ASSERT(after_delete.load(&err));
+    PGMP_ASSERT_EQ(after_delete.presets().size(), size_t{2});
+    PGMP_ASSERT(!store.erase(u8"不存在的预设", &err));
+
+    RoomPresetStore repaired(file.string());
+    const std::string text =
+        "; comment\n"
+        "[Preset.1]\n"
+        "Name=合法\n"
+        "Mode=B\n"
+        "StartingCoins=50\n"
+        "FamStartingCoins=60\n"
+        "PlayerLevel=2\n"
+        "AlcoholMax=20\n"
+        "BaseHandLimit=4\n"
+        "InitialHandCount=2\n"
+        "Drinks=10,20\n"
+        "Cards=1,2,3\n"
+        "Ranks=1:2,2:1,3:1\n"
+        "[Preset.2]\n"
+        "Name=非法\n"
+        "Mode=A\n"
+        "StartingCoins=9999\n"
+        "[Preset.3]\n"
+        "Name=坏模式\n"
+        "Mode=Z\n";
+    PGMP_ASSERT(repaired.load_from_string(text, &err));
+    PGMP_ASSERT_EQ(repaired.presets().size(), size_t{1});
+    PGMP_ASSERT_EQ(repaired.presets()[0].name, std::string(u8"合法"));
+    PGMP_ASSERT_EQ(repaired.presets()[0].mode, PvpMode::ModeB_ClientFam);
+    PGMP_ASSERT_EQ(repaired.presets()[0].profile.starting_coins, 50);
+    PGMP_ASSERT_EQ(repaired.presets()[0].profile.unlocked_card_ids.size(), size_t{3});
+
+    std::filesystem::remove(file, ec);
+}
+
 void run_fair_profile_tests() {
     test_presets_and_validation();
     test_hash();
@@ -525,6 +633,7 @@ void run_fair_profile_tests() {
     test_room_model_locks_and_drift();
     test_room_model_remote();
     test_summary_lines();
+    test_custom_preset_store();
 }
 
 #ifdef PGMP_FAIR_PROFILE_STANDALONE

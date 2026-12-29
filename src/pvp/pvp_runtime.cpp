@@ -339,6 +339,14 @@ const RoomModel& PvpRuntime::room_model() const {
     return room_model_;
 }
 
+void PvpRuntime::set_preset_file_path(const std::string& path) {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    preset_store_.set_file_path(path);
+    if (!path.empty()) {
+        (void)preset_store_.load(nullptr);
+    }
+}
+
 bool PvpRuntime::prepare_stage_locked(StageMode mode, SeatId viewer) {
     stage_director_.set_viewer_seat(viewer);
     stage_director_.teardown();
@@ -2021,7 +2029,8 @@ bool PvpRuntime::render_imgui_pvp_tab(bool is_host) {
         }
         ImGui::Separator();
 #endif
-        changed = render_room_settings_ui(room_model_, is_host, &err, &invalidated_invite);
+        changed = render_room_settings_ui(room_model_, is_host, &err, &invalidated_invite,
+                                          &preset_store_);
         if (invalidated_invite && world_link_) {
             (void)world_link_->invites().cancel_on_settings_change();
         }

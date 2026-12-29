@@ -574,6 +574,8 @@ bool MultiplayerEngine::initialize(uintptr_t module_base, const std::string& mod
     pvp::PvpRuntime::instance().set_role(loaded.net.role != Role::Client);
     pvp::PvpRuntime::instance().configure_defaults(
         loaded.net.player_name, loaded.net.host, loaded.net.port);
+    pvp::PvpRuntime::instance().set_preset_file_path(
+        join_mod_path(mod_dir_, "pukey_pvp_presets.ini"));
     pvp::PvpRuntime::instance().initialize(module_base_);
 
     if (loaded.save_guard) {
