@@ -49,6 +49,51 @@ void run_save_isolation_tests();
 #ifdef PGMP_SUITE_CONFIG
 void run_config_tests();
 #endif
+#ifdef PGMP_SUITE_STAGE_CONTRACT
+void run_stage_contract_tests();
+#endif
+#ifdef PGMP_SUITE_PGMPX_WIRE
+void run_pgmpx_wire_tests();
+#endif
+#ifdef PGMP_SUITE_PGMPX_SESSION
+void run_pgmpx_session_tests();
+#endif
+#ifdef PGMP_SUITE_DUEL_CORE
+void run_duel_core_tests();
+#endif
+#ifdef PGMP_SUITE_DUEL_EFFECTS
+void run_duel_effects_tests();
+#endif
+#ifdef PGMP_SUITE_DUEL_ENGINE
+void run_duel_engine_tests();
+#endif
+#ifdef PGMP_SUITE_DUEL_MODE_B
+void run_duel_mode_b_tests();
+#endif
+#ifdef PGMP_SUITE_MATCH_AUTHORITY
+void run_match_authority_tests();
+#endif
+#ifdef PGMP_SUITE_RECONNECT
+void run_reconnect_tests();
+#endif
+#ifdef PGMP_SUITE_STAGE_DIRECTOR
+void run_stage_director_tests();
+#endif
+#ifdef PGMP_SUITE_FAIR_PROFILE
+void run_fair_profile_tests();
+#endif
+#ifdef PGMP_SUITE_AVATAR_INVITE
+void run_avatar_invite_tests();
+#endif
+#ifdef PGMP_SUITE_LOBBY_WORLD
+void run_lobby_world_tests();
+#endif
+#ifdef PGMP_SUITE_PVP_E2E
+void run_pvp_e2e_tests();
+#endif
+#ifdef PGMP_SUITE_PVP_RUNTIME
+void run_pvp_runtime_tests();
+#endif
 #ifdef PGMP_SUITE_SCENARIOS
 void run_scenarios_tests();
 #endif
@@ -110,6 +155,51 @@ std::vector<SuiteEntry> compiled_suites() {
 #endif
 #ifdef PGMP_SUITE_CONFIG
     suites.push_back({"config", &run_config_tests});
+#endif
+#ifdef PGMP_SUITE_STAGE_CONTRACT
+    suites.push_back({"stage_contract", &run_stage_contract_tests});
+#endif
+#ifdef PGMP_SUITE_PGMPX_WIRE
+    suites.push_back({"pgmpx_wire", &run_pgmpx_wire_tests});
+#endif
+#ifdef PGMP_SUITE_PGMPX_SESSION
+    suites.push_back({"pgmpx_session", &run_pgmpx_session_tests});
+#endif
+#ifdef PGMP_SUITE_DUEL_CORE
+    suites.push_back({"duel_core", &run_duel_core_tests});
+#endif
+#ifdef PGMP_SUITE_DUEL_EFFECTS
+    suites.push_back({"duel_effects", &run_duel_effects_tests});
+#endif
+#ifdef PGMP_SUITE_DUEL_ENGINE
+    suites.push_back({"duel_engine", &run_duel_engine_tests});
+#endif
+#ifdef PGMP_SUITE_DUEL_MODE_B
+    suites.push_back({"duel_mode_b", &run_duel_mode_b_tests});
+#endif
+#ifdef PGMP_SUITE_MATCH_AUTHORITY
+    suites.push_back({"match_authority", &run_match_authority_tests});
+#endif
+#ifdef PGMP_SUITE_RECONNECT
+    suites.push_back({"reconnect", &run_reconnect_tests});
+#endif
+#ifdef PGMP_SUITE_STAGE_DIRECTOR
+    suites.push_back({"stage_director", &run_stage_director_tests});
+#endif
+#ifdef PGMP_SUITE_FAIR_PROFILE
+    suites.push_back({"fair_profile", &run_fair_profile_tests});
+#endif
+#ifdef PGMP_SUITE_AVATAR_INVITE
+    suites.push_back({"avatar_invite", &run_avatar_invite_tests});
+#endif
+#ifdef PGMP_SUITE_LOBBY_WORLD
+    suites.push_back({"lobby_world", &run_lobby_world_tests});
+#endif
+#ifdef PGMP_SUITE_PVP_E2E
+    suites.push_back({"pvp_e2e", &run_pvp_e2e_tests});
+#endif
+#ifdef PGMP_SUITE_PVP_RUNTIME
+    suites.push_back({"pvp_runtime", &run_pvp_runtime_tests});
 #endif
 #ifdef PGMP_SUITE_SCENARIOS
     suites.push_back({"scenarios", &run_scenarios_tests});

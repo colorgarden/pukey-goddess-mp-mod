@@ -1,3 +1,4 @@
+#include "../tests/pvp_scenarios.hpp"
 #include "../tests/scenarios.hpp"
 
 #include <cctype>
@@ -33,8 +34,8 @@ bool parse_positive_int(const char* text, int& out) {
 }
 
 void print_usage(const char* exe) {
-    std::printf("Usage: %s [--scenario all|S1|S2|S3|S4] [--iterations N]\n", exe);
-    std::printf("Default iterations: S1=1, S2=20, S3=1, S4=1\n");
+    std::printf("Usage: %s [--scenario all|S1|S2|S3|S4|P1|P2|P3|P4|P5|P6|P7] [--iterations N]\n", exe);
+    std::printf("Default iterations: S1=1, S2=20, S3=1, S4=1, P1-P7=1\n");
 }
 
 } // namespace
@@ -95,6 +96,13 @@ int main(int argc, char** argv) {
         {"S2", 20, &run_scenario_s2},
         {"S3", 1, &run_scenario_s3},
         {"S4", 1, &run_scenario_s4},
+        {"P1", 1, &run_pvp_scenario_p1},
+        {"P2", 1, &run_pvp_scenario_p2},
+        {"P3", 1, &run_pvp_scenario_p3},
+        {"P4", 1, &run_pvp_scenario_p4},
+        {"P5", 1, &run_pvp_scenario_p5},
+        {"P6", 1, &run_pvp_scenario_p6},
+        {"P7", 1, &run_pvp_scenario_p7},
     };
 
     std::vector<const ScenarioEntry*> selected;

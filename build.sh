@@ -57,6 +57,39 @@ NET_SRC_RELS=(
 )
 CORE_SRC_RELS=(
     "${NET_SRC_RELS[@]}"
+    src/pgmpx/wire.cpp
+    src/pgmpx/messages.cpp
+    src/pgmpx/session.cpp
+    src/pvp/duel_rng.cpp
+    src/pvp/duel_catalog.cpp
+    src/pvp/duel_state.cpp
+    src/pvp/duel_state_seat_codec.cpp
+    src/pvp/duel_state_serialize.cpp
+    src/pvp/duel_hash.cpp
+    src/pvp/effect_ops.cpp
+    src/pvp/duel_cards.cpp
+    src/pvp/duel_rules.cpp
+    src/pvp/duel_mode_a.cpp
+    src/pvp/duel_mode_b.cpp
+    src/pvp/duel_engine.cpp
+    src/pvp/transition_journal.cpp
+    src/pvp/match_authority.cpp
+    src/pvp/match_mirror.cpp
+    src/pvp/session_recovery.cpp
+    src/pvp/pvp_runtime.cpp
+    src/pvp/fair_profile.cpp
+    src/pvp/room_model.cpp
+    src/pvp/room_ui.cpp
+    src/pvp/aim_math.cpp
+    src/pvp/invite_controller.cpp
+    src/pvp/remote_avatar.cpp
+    src/pvp/travel_coordinator.cpp
+    src/pvp/guest_lobby.cpp
+    src/pvp/world_link.cpp
+    src/pvp/stage_director.cpp
+    src/pvp/input_router.cpp
+    src/pvp/duel_hud.cpp
+    src/pvp/native_stage_ue.cpp
     src/hook.cpp
     src/hook_manifest.cpp
     src/game_context.cpp
@@ -99,6 +132,24 @@ add_suite test_save_path.cpp PGMP_SUITE_SAVE_PATH
 add_suite test_save_sandbox.cpp PGMP_SUITE_SAVE_SANDBOX
 add_suite test_save_isolation.cpp PGMP_SUITE_SAVE_ISOLATION
 add_suite test_config.cpp PGMP_SUITE_CONFIG
+add_suite test_stage_contract.cpp PGMP_SUITE_STAGE_CONTRACT
+add_suite test_pgmpx_wire.cpp PGMP_SUITE_PGMPX_WIRE
+add_suite test_pgmpx_session.cpp PGMP_SUITE_PGMPX_SESSION
+add_suite test_duel_core.cpp PGMP_SUITE_DUEL_CORE
+add_suite test_duel_effects.cpp PGMP_SUITE_DUEL_EFFECTS
+add_suite test_duel_engine.cpp PGMP_SUITE_DUEL_ENGINE
+add_suite test_duel_mode_b.cpp PGMP_SUITE_DUEL_MODE_B
+add_suite test_match_authority.cpp PGMP_SUITE_MATCH_AUTHORITY
+add_suite test_reconnect.cpp PGMP_SUITE_RECONNECT
+add_suite test_stage_director.cpp PGMP_SUITE_STAGE_DIRECTOR
+add_suite test_fair_profile.cpp PGMP_SUITE_FAIR_PROFILE
+add_suite test_avatar_invite.cpp PGMP_SUITE_AVATAR_INVITE
+add_suite test_lobby_world.cpp PGMP_SUITE_LOBBY_WORLD
+add_suite test_pvp_e2e.cpp PGMP_SUITE_PVP_E2E
+add_suite test_pvp_runtime.cpp PGMP_SUITE_PVP_RUNTIME
+if [ -f "$ROOT_DIR/tests/pvp_scenarios.cpp" ]; then
+    TEST_SUITES+=("$ROOT_DIR/tests/pvp_scenarios.cpp")
+fi
 if [ -f "$ROOT_DIR/tests/test_scenarios.cpp" ]; then
     add_suite test_scenarios.cpp PGMP_SUITE_SCENARIOS
 elif [ -f "$ROOT_DIR/tests/scenarios.cpp" ] &&
@@ -137,7 +188,7 @@ build_scenarios() {
     fi
     echo "=== Building native scenario runner (pgmp_scenarios) ==="
     local scenario_sources=("$ROOT_DIR/tools/scenario_runner.cpp")
-    append_existing scenario_sources tests/scenarios.cpp
+    append_existing scenario_sources tests/scenarios.cpp tests/pvp_scenarios.cpp
     if [ "${#CORE_SOURCES[@]}" -gt 0 ]; then
         scenario_sources+=("${CORE_SOURCES[@]}")
     fi
@@ -207,6 +258,39 @@ echo "=== Building Windows x64 version.dll (PGMP v2 Mod) ==="
 WIN_SOURCES=("$ROOT_DIR/src/proxy_version.cpp")
 append_existing WIN_SOURCES "${NET_SRC_RELS[@]}"
 append_existing WIN_SOURCES \
+    src/pgmpx/wire.cpp \
+    src/pgmpx/messages.cpp \
+    src/pgmpx/session.cpp \
+    src/pvp/duel_rng.cpp \
+    src/pvp/duel_catalog.cpp \
+    src/pvp/duel_state.cpp \
+    src/pvp/duel_state_seat_codec.cpp \
+    src/pvp/duel_state_serialize.cpp \
+    src/pvp/duel_hash.cpp \
+    src/pvp/effect_ops.cpp \
+    src/pvp/duel_cards.cpp \
+    src/pvp/duel_rules.cpp \
+    src/pvp/duel_mode_a.cpp \
+    src/pvp/duel_mode_b.cpp \
+    src/pvp/duel_engine.cpp \
+    src/pvp/transition_journal.cpp \
+    src/pvp/match_authority.cpp \
+    src/pvp/match_mirror.cpp \
+    src/pvp/session_recovery.cpp \
+    src/pvp/pvp_runtime.cpp \
+    src/pvp/fair_profile.cpp \
+    src/pvp/room_model.cpp \
+    src/pvp/room_ui.cpp \
+    src/pvp/aim_math.cpp \
+    src/pvp/invite_controller.cpp \
+    src/pvp/remote_avatar.cpp \
+    src/pvp/travel_coordinator.cpp \
+    src/pvp/guest_lobby.cpp \
+    src/pvp/world_link.cpp \
+    src/pvp/stage_director.cpp \
+    src/pvp/input_router.cpp \
+    src/pvp/duel_hud.cpp \
+    src/pvp/native_stage_ue.cpp \
     src/hook.cpp \
     src/hook_manifest.cpp \
     src/game_context.cpp \
