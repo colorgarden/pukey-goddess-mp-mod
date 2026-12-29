@@ -179,12 +179,42 @@ void* find_subsystem(uintptr_t base, const wchar_t* class_path) {
     return nullptr;
 }
 
+bool world_object_looks_live(uintptr_t base, const void* ptr) {
+    if (base == 0 || ptr == nullptr) {
+        return false;
+    }
+    if (ue::is_valid_uobject(base, ptr)) {
+        return true;
+    }
+    const auto* obj = static_cast<const ue::UObject*>(ptr);
+    const int32_t idx = obj->InternalIndex;
+    if (idx < 0) {
+        return false;
+    }
+    const int32_t num_elems =
+        *reinterpret_cast<const int32_t*>(base + ue::rva::GUObjectArray_NumElements);
+    if (num_elems <= 0 || num_elems > 4000000 || idx >= num_elems) {
+        return false;
+    }
+    auto** chunks =
+        *reinterpret_cast<ue::FUObjectItem***>(base + ue::rva::GUObjectArray_Objects);
+    if (chunks == nullptr) {
+        return false;
+    }
+    ue::FUObjectItem* chunk = chunks[static_cast<uint32_t>(idx) >> 16];
+    if (chunk == nullptr) {
+        return false;
+    }
+    const ue::FUObjectItem& item = chunk[static_cast<uint32_t>(idx) & 0xFFFFu];
+    return item.Object == ptr;
+}
+
 void* get_engine_world(uintptr_t base) {
     if (base == 0) {
         return nullptr;
     }
     void* world = read_global_ptr(base, kRvaGWorld);
-    return ue::is_valid_uobject(base, world) ? world : nullptr;
+    return world_object_looks_live(base, world) ? world : nullptr;
 }
 
 std::string read_world_map_name(uintptr_t base, void* world) {
@@ -810,7 +840,7 @@ bool NativeStageUe::request_open_level(const std::string& map_path) {
         if (result == OpenLevelCallResult::NoWorld) {
             current_map_.clear();
             pending_open_level_map_ = map_path;
-            error_.clear();
+            error_ = "no active UWorld (" + debug_world_info() + ")";
             return true;
         }
         if (result == OpenLevelCallResult::Failed) {
@@ -845,6 +875,52 @@ void NativeStageUe::retry_pending_open_level() {
         pending_open_level_map_.clear();
         error_.clear();
     }
+#endif
+}
+
+std::string NativeStageUe::debug_world_info() const {
+#ifdef _WIN32
+    if (module_base_ == 0) {
+        return "module_base=0";
+    }
+    void* world = read_global_ptr(module_base_, kRvaGWorld);
+    char buf[256]{};
+    if (world == nullptr) {
+        std::snprintf(buf, sizeof(buf), "GWorld=null module=0x%llx",
+                      static_cast<unsigned long long>(module_base_));
+        return std::string(buf);
+    }
+    const auto* obj = static_cast<const ue::UObject*>(world);
+    const int32_t idx = obj->InternalIndex;
+    const int32_t num_elems =
+        *reinterpret_cast<const int32_t*>(module_base_ + ue::rva::GUObjectArray_NumElements);
+    auto** chunks =
+        *reinterpret_cast<ue::FUObjectItem***>(module_base_ + ue::rva::GUObjectArray_Objects);
+    uint32_t item_flags = 0;
+    bool item_match = false;
+    if (chunks != nullptr && idx >= 0 && idx < num_elems && num_elems > 0 &&
+        num_elems <= 4000000) {
+        ue::FUObjectItem* chunk = chunks[static_cast<uint32_t>(idx) >> 16];
+        if (chunk != nullptr) {
+            const ue::FUObjectItem& item =
+                chunk[static_cast<uint32_t>(idx) & 0xFFFFu];
+            item_match = (item.Object == world);
+            item_flags = static_cast<uint32_t>(item.Flags);
+        }
+    }
+    const bool strict_valid = ue::is_valid_uobject(module_base_, world);
+    const bool live = world_object_looks_live(module_base_, world);
+    const std::string live_map =
+        item_match ? read_world_map_name(module_base_, world) : std::string();
+    std::snprintf(buf, sizeof(buf),
+                  "GWorld=0x%llx idx=%d num=%d item=%d flags=0x%08x strict=%d live=%d map=%s",
+                  static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(world)),
+                  idx, num_elems, item_match ? 1 : 0, item_flags,
+                  strict_valid ? 1 : 0, live ? 1 : 0,
+                  live_map.empty() ? "?" : live_map.c_str());
+    return std::string(buf);
+#else
+    return "not-windows";
 #endif
 }
 

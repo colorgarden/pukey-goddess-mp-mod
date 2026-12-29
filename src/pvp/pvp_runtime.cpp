@@ -1521,11 +1521,16 @@ void PvpRuntime::tick_v3_client_travel_locked(uint64_t now_ms) {
     if (!v3_client_mode_ || !world_link_) {
         return;
     }
+    const bool had_pending_open = native_stage_ue_.has_pending_open_level();
     native_stage_ue_.retry_pending_open_level();
+    if (had_pending_open && !native_stage_ue_.has_pending_open_level()) {
+        log_locked("[PVP] client pending OpenLevel resolved (world/world-map available)");
+    }
     if (native_stage_ue_.has_pending_open_level()) {
         if (!pending_open_level_logged_) {
-            log_locked("[PVP] client OpenLevel deferred: no active UWorld yet "
-                       "(请先在客机进入游戏内 3D 探索大厅)");
+            log_locked("[PVP] client OpenLevel deferred: " +
+                       native_stage_ue_.last_error() +
+                       " (请先在客机进入游戏内 3D 探索大厅)");
             pending_open_level_logged_ = true;
         }
     } else {

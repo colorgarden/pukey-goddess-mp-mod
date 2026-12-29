@@ -61,6 +61,7 @@ public:
     uintptr_t module_base() const { return module_base_; }
     void retry_pending_open_level();
     bool has_pending_open_level() const { return !pending_open_level_map_.empty(); }
+    std::string debug_world_info() const;
 
     // Read-only local camera view (GetPlayerController/GetPawn/GetPlayerViewPoint).
     bool sample_player_view(Vec3& out_location, Rotator& out_rotation) const;
