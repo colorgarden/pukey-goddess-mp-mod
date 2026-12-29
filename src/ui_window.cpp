@@ -4,6 +4,7 @@
 #include "game_context.hpp"
 #include "game_hooks.hpp"
 #include "imgui_overlay.hpp"
+#include "pvp/pvp_runtime.hpp"
 
 #ifdef _WIN32
   #ifndef WIN32_LEAN_AND_MEAN
@@ -143,14 +144,17 @@ void apply_ui_settings() {
     cfg.fair_pvp = (SendMessageW(g_chk_fair, BM_GETCHECK, 0, 0) == BST_CHECKED);
     cfg.save_guard = (SendMessageW(g_chk_saveguard, BM_GETCHECK, 0, 0) == BST_CHECKED);
 
-    engine.apply_and_start_network(cfg);
+    engine.apply_and_start_pvp_v3(cfg);
 }
 
 void update_ui() {
     MultiplayerEngine& engine = MultiplayerEngine::instance();
     const LiveGameSnapshotV2 snap = engine.snapshot();
 
-    std::string status_utf8 = localize_net_status(snap.net_status);
+    std::string status_utf8 =
+        pvp::PvpRuntime::instance().is_v3_active()
+            ? pvp::PvpRuntime::instance().v3_status_text()
+            : localize_net_status(snap.net_status);
     if (snap.waiting_peer) {
         status_utf8 += u8" | 正在等待对手操作...";
         if (!snap.waiting_reason.empty()) {

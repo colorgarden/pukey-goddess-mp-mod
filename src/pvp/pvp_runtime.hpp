@@ -51,7 +51,16 @@ public:
                          const std::string& player_name);
     void stop_v3();
     bool is_v3_connected() const;
+    bool is_v3_active() const;
     std::string v3_status_text() const;
+    std::string v3_peer_name() const;
+    bool request_resync();
+
+    // Thread-safe deferred requests drained on the game thread.
+    void request_start_host(uint16_t port, const std::string& player_name);
+    void request_start_client(const std::string& host_ip, uint16_t port,
+                              const std::string& player_name);
+    void request_stop();
 
     bool send_lobby_invite(uint64_t now_ms);
     bool accept_lobby_invite(uint64_t now_ms);

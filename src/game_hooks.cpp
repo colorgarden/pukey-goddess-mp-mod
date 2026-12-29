@@ -746,6 +746,52 @@ bool MultiplayerEngine::apply_and_start_network(const ModConfig& new_cfg) {
     return true;
 }
 
+bool MultiplayerEngine::apply_and_start_pvp_v3(const ModConfig& new_cfg) {
+    std::unique_lock<std::mutex> life(lifecycle_mtx_);
+    {
+        std::lock_guard<std::mutex> lock(cfg_mtx_);
+        cfg_ = new_cfg;
+    }
+    pvp::PvpRuntime::instance().set_role(new_cfg.net.role != Role::Client);
+    pvp::PvpRuntime::instance().configure_defaults(
+        new_cfg.net.player_name, new_cfg.net.host, new_cfg.net.port);
+    save_config_ini(ini_path_, new_cfg);
+
+    if (new_cfg.save_guard) {
+        SaveIsolation::instance().set_mode(new_cfg.save_mode);
+        SaveIsolation::instance().set_mp_save_folder(ascii_to_wide(new_cfg.mp_save_folder));
+        if (SaveIsolation::instance().enable_protection(module_base_)) {
+            save_guard_active_.store(true);
+            GameContext::instance().set_save_guard_active(true);
+        }
+    } else if (save_guard_active_.load()) {
+        SaveIsolation::instance().disable_protection(module_base_);
+        save_guard_active_.store(false);
+        GameContext::instance().set_save_guard_active(false);
+    }
+
+    if (new_cfg.net.role == Role::Offline) {
+        life.unlock();
+        disconnect_network();
+        update_meta_in_context(false);
+        return true;
+    }
+
+    const uint16_t port = new_cfg.net.port;
+    if (new_cfg.net.role == Role::Host) {
+        pvp::PvpRuntime::instance().request_start_host(port, new_cfg.net.player_name);
+        push_log("[PVP] Requested v3 host listen on 0.0.0.0:" + std::to_string(port));
+    } else {
+        pvp::PvpRuntime::instance().request_start_client(
+            new_cfg.net.host, port, new_cfg.net.player_name);
+        push_log("[PVP] Requested v3 client connect to " + new_cfg.net.host + ":" +
+                 std::to_string(port));
+    }
+    life.unlock();
+    update_meta_in_context(false);
+    return true;
+}
+
 void MultiplayerEngine::enqueue_restore_and_clear() {
     GameContext::instance().enqueue_game_thread([this]() {
         GameContext& ctx = GameContext::instance();
@@ -780,6 +826,7 @@ void MultiplayerEngine::disconnect_network() {
         SaveIsolation::instance().is_protection_active() || save_guard_active_.load();
 
     net_.stop();
+    pvp::PvpRuntime::instance().request_stop();
     SyncCards::instance().reset();
     status_.clear_pending();
     {
@@ -817,6 +864,16 @@ void MultiplayerEngine::disconnect_network() {
 }
 
 void MultiplayerEngine::force_resync() {
+    if (pvp::PvpRuntime::instance().is_v3_connected()) {
+        GameContext::instance().enqueue_game_thread([this]() {
+            if (pvp::PvpRuntime::instance().request_resync()) {
+                push_log("[PVP] PvP v3 full state resync requested");
+            } else {
+                push_log("[PVP] PvP v3 resync is unavailable in current phase");
+            }
+        });
+        return;
+    }
     if (!net_.is_connected()) {
         push_log("[SYNC] Not connected to a peer");
         return;

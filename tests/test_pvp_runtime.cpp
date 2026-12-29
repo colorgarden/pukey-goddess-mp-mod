@@ -550,11 +550,66 @@ void run_pvp_runtime_tests() {
     PGMP_ASSERT_EQ(client_rt.client_recovery()->resume_token(),
                    host_rt.host_recovery()->client_resume_token());
 
+    PGMP_ASSERT(host_rt.request_resync());
+    PGMP_ASSERT(client_rt.request_resync());
+    require_pump(host_rt, client_rt, clock, [&]() {
+        return client_rt.mirror() && host_rt.authority() &&
+               client_rt.mirror()->revision() == host_rt.authority()->state().revision &&
+               client_rt.mirror()->state_hash() == host_rt.authority()->client_view_hash();
+    });
+
     host_rt.stop_v3();
     client_rt.stop_v3();
     PGMP_ASSERT(!host_rt.is_v3_connected());
     PGMP_ASSERT(!client_rt.is_v3_connected());
+    PGMP_ASSERT(!host_rt.is_v3_active());
+    PGMP_ASSERT(!client_rt.is_v3_active());
     PGMP_ASSERT(!client_rt.should_block_native_interact());
+
+    {
+        PvpRuntime req_host;
+        PvpRuntime req_client;
+        req_host.set_role(true);
+        req_client.set_role(false);
+        PGMP_ASSERT(req_host.initialize(0));
+        PGMP_ASSERT(req_client.initialize(0));
+        PGMP_ASSERT(!req_host.is_v3_active());
+        PGMP_ASSERT(!req_host.request_resync());
+        PGMP_ASSERT(!req_client.request_resync());
+
+        req_host.request_start_host(0, "ReqHost");
+        PumpClock req_clock;
+        req_clock.now += 10;
+        req_host.tick_game_thread(req_clock.now);
+        PGMP_ASSERT(req_host.is_v3_active());
+        PGMP_ASSERT(req_host.v3_status_text().find(u8"房主") != std::string::npos);
+        PGMP_ASSERT(req_host.v3_status_text().find(u8"监听中") != std::string::npos);
+
+        req_host.request_stop();
+        req_clock.now += 10;
+        req_host.tick_game_thread(req_clock.now);
+        PGMP_ASSERT(!req_host.is_v3_active());
+
+        uint16_t req_port = 0;
+        PGMP_ASSERT(req_host.start_host_v3(0, "ReqHost", &req_port));
+        req_client.request_start_client("127.0.0.1", req_port, "ReqClient");
+        req_clock.now += 10;
+        req_client.tick_game_thread(req_clock.now);
+        require_pump(req_host, req_client, req_clock, [&]() {
+            return req_host.is_v3_connected() && req_client.is_v3_connected();
+        });
+        PGMP_ASSERT_EQ(req_host.v3_peer_name(), std::string("ReqClient"));
+        PGMP_ASSERT_EQ(req_client.v3_peer_name(), std::string("ReqHost"));
+
+        req_client.request_stop();
+        req_clock.now += 10;
+        req_client.tick_game_thread(req_clock.now);
+        PGMP_ASSERT(!req_client.is_v3_active());
+        req_host.request_stop();
+        req_clock.now += 10;
+        req_host.tick_game_thread(req_clock.now);
+        PGMP_ASSERT(!req_host.is_v3_active());
+    }
     std::printf("[PASS] pvp runtime live loopback tests\n");
 }
 

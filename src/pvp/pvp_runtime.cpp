@@ -672,6 +672,70 @@ bool PvpRuntime::is_v3_connected() const {
            handshake_completed_;
 }
 
+bool PvpRuntime::is_v3_active() const {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    return v3_host_mode_ || v3_client_mode_;
+}
+
+std::string PvpRuntime::v3_peer_name() const {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    return session_ ? session_->peer_name() : std::string();
+}
+
+void PvpRuntime::request_start_host(uint16_t port, const std::string& player_name) {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    std::snprintf(ui_player_name_, sizeof(ui_player_name_), "%s", player_name.c_str());
+    ui_port_ = static_cast<int>(port);
+    pending_v3_start_host_ = true;
+    pending_v3_start_client_ = false;
+}
+
+void PvpRuntime::request_start_client(const std::string& host_ip, uint16_t port,
+                                      const std::string& player_name) {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    if (!host_ip.empty()) {
+        std::snprintf(ui_host_ip_, sizeof(ui_host_ip_), "%s", host_ip.c_str());
+    }
+    std::snprintf(ui_player_name_, sizeof(ui_player_name_), "%s", player_name.c_str());
+    ui_port_ = static_cast<int>(port);
+    pending_v3_start_client_ = true;
+    pending_v3_start_host_ = false;
+}
+
+void PvpRuntime::request_stop() {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    pending_v3_stop_ = true;
+    pending_v3_start_host_ = false;
+    pending_v3_start_client_ = false;
+}
+
+bool PvpRuntime::request_resync() {
+    std::lock_guard<std::mutex> lock(state_mtx_);
+    if (!session_ || session_->state() != pgmp::v3::SessionStateV3::Active ||
+        !handshake_completed_) {
+        return false;
+    }
+    if (is_host_) {
+        if (!authority_ || !authority_->initialized()) {
+            return false;
+        }
+        pgmp::v3::ResyncRequestV3 req;
+        req.env.match_id = authority_->match_id();
+        req.env.epoch = authority_->epoch();
+        req.env.revision = static_cast<uint32_t>(authority_->state().revision);
+        req.last_good_revision = static_cast<uint32_t>(authority_->state().revision);
+        req.reason = 2;
+        authority_->handle_resync_request(req);
+        collect_outbound_locked();
+        return true;
+    }
+    if (!mirror_ || !mirror_->has_state()) {
+        return false;
+    }
+    mirror_->request_resync(2);
+    return true;
+}
+
 std::string PvpRuntime::build_v3_status_text_locked() const {
     if (!v3_host_mode_ && !v3_client_mode_) {
         return "PGMP v3: 未启动";
@@ -1944,35 +2008,7 @@ bool PvpRuntime::render_imgui_pvp_tab(bool is_host) {
         bool invalidated_invite = false;
 #if PGMP_PVP_RUNTIME_HAS_IMGUI
         ImGui::TextUnformatted(u8"PGMP v3 实时联机 (TCP)");
-        ImGui::InputText(u8"玩家名称", ui_player_name_, sizeof(ui_player_name_));
-        if (is_host) {
-            ImGui::InputInt(u8"监听端口 (0=自动)", &ui_port_);
-            if (ui_port_ < 0) {
-                ui_port_ = 0;
-            }
-            if (ui_port_ > 65535) {
-                ui_port_ = 65535;
-            }
-            if (ImGui::Button(u8"启动房主监听")) {
-                pending_v3_start_host_ = true;
-            }
-        } else {
-            ImGui::InputText(u8"房主 IP", ui_host_ip_, sizeof(ui_host_ip_));
-            ImGui::InputInt(u8"房主端口", &ui_port_);
-            if (ui_port_ < 0) {
-                ui_port_ = 0;
-            }
-            if (ui_port_ > 65535) {
-                ui_port_ = 65535;
-            }
-            if (ImGui::Button(u8"连接房主")) {
-                pending_v3_start_client_ = true;
-            }
-        }
-        ImGui::SameLine();
-        if (ImGui::Button(u8"停止连接")) {
-            pending_v3_stop_ = true;
-        }
+        ImGui::TextDisabled(u8"连接入口：「联机大厅」页签选择 房主/客机 后点「启动 / 连接」");
         const std::string v3_status = build_v3_status_text_locked();
         ImGui::TextWrapped("%s", v3_status.c_str());
         const AvatarSpec& remote_spec =

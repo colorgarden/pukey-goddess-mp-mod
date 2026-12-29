@@ -465,7 +465,7 @@ ModConfig collect_lobby_config(const MultiplayerEngine& engine) {
 }
 
 void apply_lobby_settings(MultiplayerEngine& engine) {
-    engine.apply_and_start_network(collect_lobby_config(engine));
+    engine.apply_and_start_pvp_v3(collect_lobby_config(engine));
 }
 
 void queue_overlay_glass_rect(const ImVec2& min, const ImVec2& max,
@@ -516,7 +516,10 @@ void draw_top_bar(const LiveGameSnapshotV2& snap, const ModConfig& cfg, Multipla
     }
     draw_status_pill(pill.c_str(), bg, border);
 
-    const std::string net = localize_net_status(snap.net_status);
+    const std::string net =
+        pvp::PvpRuntime::instance().is_v3_active()
+            ? pvp::PvpRuntime::instance().v3_status_text()
+            : localize_net_status(snap.net_status);
     ImGui::TextColored(ImVec4(0.78f, 0.64f, 0.78f, 1.0f), u8"网络:");
     ImGui::SameLine(0.0f, 6.0f);
     ImGui::TextUnformatted(net.c_str());
@@ -534,56 +537,40 @@ void draw_top_bar(const LiveGameSnapshotV2& snap, const ModConfig& cfg, Multipla
 
 void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
     const ImVec4 section(0.96f, 0.55f, 0.74f, 1.0f);
-    const ModConfig cfg = engine.config();
     const Role ui_role = (g_ui.role == 0) ? Role::Host
                        : (g_ui.role == 1 ? Role::Client : Role::Offline);
-    if (cfg.net.role != Role::Offline) {
-        const bool disconnected =
-            snap.net_status.find("Disconnected") != std::string::npos;
-        const bool connecting =
-            snap.net_status.find("Connecting") != std::string::npos;
-        if (disconnected || connecting) {
-            const bool auto_rc = cfg.net.auto_reconnect;
-            draw_status_pill(
-                auto_rc ? u8"连接中断，正在自动重连..." : u8"连接中断，请点击 立即重连",
-                auto_rc ? IM_COL32(196, 96, 34, 225) : IM_COL32(200, 52, 64, 230),
-                auto_rc ? IM_COL32(255, 180, 96, 245) : IM_COL32(255, 130, 140, 245));
-        }
-    }
-
-    if (ui_role != Role::Offline && !snap.in_game) {
-        draw_status_pill(u8"旧版「启动 / 连接」需进入酒局对局后使用",
-                         IM_COL32(190, 110, 36, 228), IM_COL32(255, 198, 112, 245));
-        ImGui::TextWrapped(
-            "%s",
-            ui_role == Role::Client
-                ? u8"当前为 3D 探索大厅：PvP 联机请切到「PvP房间与规则」页签，点「连接房主」。"
-                : u8"当前为 3D 探索大厅：PvP 联机请切到「PvP房间与规则」页签，点「启动房主监听」。");
-    }
+    auto& pvp = pvp::PvpRuntime::instance();
+    const bool v3_active = pvp.is_v3_active();
+    const bool v3_connected = pvp.is_v3_connected();
+    const std::string v3_status = pvp.v3_status_text();
+    const std::string v3_peer = pvp.v3_peer_name();
+    const bool peer_connected = snap.peer_connected || v3_connected;
+    const std::string peer_display = !v3_peer.empty() ? v3_peer : snap.peer_name;
 
     ImGui::TextColored(section, "%s", u8"房间成员");
     {
-        const std::string local_name = snap.local_player_name.empty()
-            ? cfg.net.player_name : snap.local_player_name;
+        const std::string local_name = g_ui.player_name.empty()
+            ? snap.local_player_name : g_ui.player_name;
         const char* role_cn = (ui_role == Role::Host) ? u8"房主"
                             : (ui_role == Role::Client ? u8"客机" : u8"单机");
         ImGui::BulletText(u8"本机: %s [%s] (你)", local_name.c_str(), role_cn);
-        if (snap.peer_connected) {
-            const char* peer_display = snap.peer_name.empty() ? u8"未知玩家" : snap.peer_name.c_str();
-            ImGui::BulletText(u8"对手: %s [已连接] (延迟 %u ms)",
-                              peer_display, static_cast<unsigned>(snap.rtt_ms));
+        if (peer_connected) {
+            ImGui::BulletText(u8"对手: %s [已连接]",
+                              peer_display.empty() ? u8"未知玩家" : peer_display.c_str());
+        } else if (v3_active) {
+            ImGui::BulletText(u8"对手: %s", u8"等待连接/重连...");
         } else if (ui_role == Role::Host) {
-            ImGui::BulletText(u8"对手: 等待玩家加入 (监听 0.0.0.0:%d)",
-                              g_ui.port);
+            ImGui::BulletText(u8"对手: 等待启动监听后加入 (端口 %d)", g_ui.port);
         } else if (ui_role == Role::Client) {
             ImGui::BulletText(u8"对手: 等待连接房主 (%s:%d)",
                               g_ui.host.c_str(), g_ui.port);
         } else {
             ImGui::BulletText(u8"对手: 无 (单机模式)");
         }
-        const int members = (ui_role == Role::Offline) ? 0 : (snap.peer_connected ? 2 : 1);
+        const int members = (ui_role == Role::Offline) ? 0 : (peer_connected ? 2 : 1);
         ImGui::TextDisabled(u8"房间人数: %d / 2", members);
     }
+    ImGui::TextWrapped(u8"PGMP v3 状态: %s", v3_status.c_str());
 
     ImGui::Separator();
     ImGui::TextColored(section, "%s", u8"联机设置");
@@ -604,9 +591,8 @@ void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
 
     ImGui::Separator();
     ImGui::TextColored(section, "%s", u8"联机选项");
-    ImGui::Checkbox(u8"公平对战 (统一初始金币与灵魂修正)", &g_ui.fair_pvp);
+    ImGui::TextDisabled(u8"模式 A/B 与 FairPvP 开局参数在「PvP房间与规则」页签配置");
     ImGui::Checkbox(u8"启用联机存档与成就隔离", &g_ui.save_guard);
-    ImGui::Checkbox(u8"掉线自动重连 (AutoReconnect)", &g_ui.auto_reconnect);
 
     ImGui::BeginDisabled(!g_ui.save_guard);
     ImGui::SetNextItemWidth(300.0f);
@@ -619,14 +605,15 @@ void draw_lobby_tab(MultiplayerEngine& engine, const LiveGameSnapshotV2& snap) {
     ImGui::EndDisabled();
 
     ImGui::Separator();
-    const bool need_in_game = (g_ui.role != 2) && !snap.in_game;
-    ImGui::BeginDisabled(need_in_game);
+    ImGui::BeginDisabled(g_ui.role == 2);
     if (accent_button(u8"启动 / 连接", ImVec2(140.0f, 0.0f))) {
         apply_lobby_settings(engine);
     }
-    ImGui::SameLine();
-    if (accent_button(u8"立即重连", ImVec2(120.0f, 0.0f))) {
-        engine.apply_and_start_network(collect_lobby_config(engine));
+    if (g_ui.role == 1) {
+        ImGui::SameLine();
+        if (accent_button(u8"立即重连", ImVec2(120.0f, 0.0f))) {
+            apply_lobby_settings(engine);
+        }
     }
     ImGui::EndDisabled();
     ImGui::SameLine();

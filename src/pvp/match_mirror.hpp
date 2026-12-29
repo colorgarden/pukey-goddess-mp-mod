@@ -36,6 +36,7 @@ public:
     void ingest_match_result(const pgmp::v3::MatchResultV3& msg);
 
     void set_local_seat(SeatId seat) { local_seat_ = seat; }
+    void request_resync(uint32_t reason) { queue_resync(reason); }
     bool input_enabled() const;
     bool has_state() const { return has_state_; }
     bool needs_resync() const { return needs_resync_; }

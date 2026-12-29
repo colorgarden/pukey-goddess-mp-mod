@@ -31,6 +31,7 @@ public:
     void shutdown();
 
     bool apply_and_start_network(const ModConfig& new_cfg);
+    bool apply_and_start_pvp_v3(const ModConfig& new_cfg);
     void disconnect_network();
     void force_resync();
     void send_chat(const std::string& text);
