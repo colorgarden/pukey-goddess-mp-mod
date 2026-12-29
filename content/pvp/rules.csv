@@ -1,0 +1,17 @@
+id,slug,name_zh,category,cost,scope
+1,double,双倍,Rule,100,Shared
+2,triple,三倍,Rule,100,Shared
+3,water_chaser,酒后水,Bottle,50,Shared
+4,hellspirytus,地狱生命之水,Bottle,100,Shared
+5,astaquila,阿斯塔龙舌兰,Bottle,200,Competitive
+6,chaos_trick,混沌诡计,Card,100,PerDrinker
+7,sudden_death,殊死一搏,Bottle,100,Shared
+8,brain_fog,脑雾,Card,200,Shared
+9,armageddon,末日决战,Bottle,200,Shared
+10,limit,限制,Card,200,PerDrinker
+11,demons_decree,恶魔谕令,Rule,200,PerDrinker
+12,last_call,终杯宣告,Rule,300,Shared
+13,hangover,宿醉,Card,200,PerDrinker
+14,femmes_blessing,梵的祝福,Rule,300,Competitive
+15,trick_tax,诡计税,Rule,200,Shared
+16,prohibition,禁止,Other,200,PerDrinker

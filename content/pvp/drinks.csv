@@ -1,0 +1,13 @@
+id,slug,name_zh,alcohol,tp,is_special,transform_only,follows_bartender,ignore_glass_mult,card_id,asset
+10,hellmouth,地狱味美思,1,1,0,0,0,0,0,DA_Drink_0010
+20,hellquila,地狱龙舌兰,5,1,0,0,0,0,0,DA_Drink_0020
+30,water,水,-3,1,0,1,0,1,0,DA_Drink_0030
+40,hellspiritus,地狱生命之水,9,2,0,1,0,0,0,DA_Drink_0040
+50,lucifabsinthe,路西法苦艾酒,1,2,1,0,0,0,8,DA_Drink_0050
+60,belphemead,贝尔芬格蜂蜜酒,1,2,1,0,0,0,5,DA_Drink_0060
+70,asmoretto,阿斯莫德杏仁酒,1,3,1,0,0,0,9,DA_Drink_0070
+80,satavodka,撒旦伏特加,5,1,1,0,0,0,6,DA_Drink_0080
+90,mamontreau,玛门君度,5,2,1,0,0,0,4,DA_Drink_0090
+100,leviavit,利维坦阿夸维特,5,3,1,0,0,0,10,DA_Drink_0100
+110,beelzebourbon,别西卜波本,5,3,1,0,0,0,7,DA_Drink_0110
+120,astarquila,阿斯塔龙舌兰,0,3,1,1,1,0,0,DA_Drink_0120

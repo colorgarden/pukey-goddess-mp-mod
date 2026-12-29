@@ -1,0 +1,13 @@
+id,slug,name_zh,pool,weight,req_r1,req_r2,req_r3,req_r4,req_mode,ends_card_phase,needs_unopened,is_status,asset
+1,check,查验,base,70,1,13,25,37,Fixed,0,1,0,DA_SkillItemV2_0001
+2,double_fist,双杯双饮,base,20,2,14,26,38,Fixed,1,0,0,DA_SkillItemV2_0002
+3,cool_off,冷静,base,10,2,14,26,38,Fixed,0,0,0,DA_SkillItemV2_0003
+4,demons_blessing,恶魔的祝福,special,0,10,22,34,46,Fixed,0,0,0,DA_SkillItemV2_0004
+5,bell_of_confusion,错乱之钟,special,0,10,22,34,46,Fixed,1,0,0,DA_SkillItemV2_0005
+6,breakthrough,碎杯破局,special,0,2,14,26,38,Fixed,1,0,0,DA_SkillItemV2_0006
+7,doping,兴奋剂,special,0,1,13,25,37,Fixed,0,0,0,DA_SkillItemV2_0007
+8,heaven_or_hell,天堂地狱,special,0,2,14,26,38,Fixed,0,0,0,DA_SkillItemV2_0008
+9,pukey_kiss,呕吐之吻,special,0,4,3,2,1,OffsetFromMax,1,0,0,DA_SkillItemV2_0009
+10,resetting_shot,重置一饮,special,0,2,14,26,38,Fixed,0,0,0,DA_SkillItemV2_0010
+101,demon_liver,恶魔之肝,status,0,0,0,0,0,Fixed,0,0,1,DA_SkillItemV2_0101
+201,baddrunk,烂醉,status,0,0,0,0,0,Fixed,0,0,1,DA_SkillItemV2_0201
