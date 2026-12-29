@@ -2,6 +2,7 @@
 
 #include "game_offsets.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <unordered_map>
@@ -35,13 +36,17 @@ struct UObject {
 };
 
 struct FUObjectItem {
-    UObject* Object;        // +0x00
-    int32_t  Flags;         // +0x08
-    int32_t  ClusterIndex;  // +0x0C
-    int32_t  SerialNumber;  // +0x10
-    int32_t  Pad;           // +0x14 (stride = 0x18 = 24 bytes verified from disassembly)
+    int32_t  ClusterIndex; // +0x00
+    uint32_t Flags;        // +0x04 (EInternalObjectFlags)
+    UObject* Object;       // +0x08
+    int32_t  SerialNumber; // +0x10
+    int32_t  Pad;          // +0x14 (stride = 0x18 = 24 bytes)
 };
 static_assert(sizeof(FUObjectItem) == 0x18, "FUObjectItem must be 24 bytes");
+static_assert(offsetof(FUObjectItem, Flags) == 0x04, "FUObjectItem::Flags offset mismatch");
+static_assert(offsetof(FUObjectItem, Object) == 0x08, "FUObjectItem::Object offset mismatch");
+static_assert(offsetof(FUObjectItem, SerialNumber) == 0x10,
+              "FUObjectItem::SerialNumber offset mismatch");
 
 struct FBCS_GlassEffectToDrink {
     float Multiplier; // +0x00
