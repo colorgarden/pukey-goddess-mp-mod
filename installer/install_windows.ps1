@@ -307,6 +307,7 @@ function Find-DllPath([string]$Override) {
     }
     $candidates = @(
         @{ Path = (Join-Path $scriptDir '..\build\version.dll'); Source = '项目构建目录 (build\version.dll)' },
+        @{ Path = (Join-Path $scriptDir '..\version.dll'); Source = '安装包根目录 (version.dll)' },
         @{ Path = (Join-Path $scriptDir 'version.dll'); Source = '安装器同目录 (version.dll)' }
     )
     foreach ($candidate in $candidates) {

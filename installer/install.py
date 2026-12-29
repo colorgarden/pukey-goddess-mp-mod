@@ -550,6 +550,7 @@ def locate_dll(override=None):
         return None, None
     candidates = (
         (script_dir.parent / "build" / MOD_DLL, "项目构建目录 (build/version.dll)"),
+        (script_dir.parent / MOD_DLL, "安装包根目录 (version.dll)"),
         (script_dir / MOD_DLL, "安装器同目录 (version.dll)"),
     )
     for candidate, label in candidates:

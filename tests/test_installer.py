@@ -564,5 +564,23 @@ class InstallerCliTest(unittest.TestCase):
         self.assertIn("主程序存在", result.stdout)
 
 
+class ReleaseZipDllLayoutTest(unittest.TestCase):
+    def test_locate_dll_finds_version_dll_next_to_installer_dir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            installer_dir = root / "installer"
+            installer_dir.mkdir(parents=True)
+            dll = write_file(root / "version.dll", "FAKE_DLL_BYTES")
+            old_file = installer.__file__
+            try:
+                installer.__file__ = str(installer_dir / "install.py")
+                found, label = installer.locate_dll()
+            finally:
+                installer.__file__ = old_file
+            self.assertIsNotNone(found)
+            self.assertEqual(Path(found).resolve(), dll.resolve())
+            self.assertIn("根目录", label)
+
+
 if __name__ == "__main__":
     unittest.main()

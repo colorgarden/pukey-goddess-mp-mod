@@ -89,8 +89,10 @@ Linux 安装器会自动：
 
 ### Windows 10 / 11
 
-双击：
-- `installer\install_windows.bat`（调用 PowerShell，自动提权/执行策略绕过）
+1. 从 [Release](https://github.com/colorgarden/pukey-goddess-mp-mod/releases) 下载并解压 `pukey-goddess-mp-mod-vX.Y.Z.zip`。
+2. 在解压目录中双击 `installer\install_windows.bat`（调用 PowerShell，按提示选择 `[1] 一键安装联机 Mod` 并确认即可；安装器会自动扫描 Steam 库并把 `version.dll`、`pukey_mp.ini` 复制到 `Binaries\Win64\`）。
+
+> 注意：Release 里的 `pukey-mp-peer.exe` 是测试用对端工具，**不是安装器**，不需要双击；Windows 也无需设置 Steam 启动参数，`version.dll` 放在游戏 `Binaries\Win64\` 会随游戏自动加载。
 
 或右键 PowerShell 运行：
 ```powershell
@@ -109,7 +111,8 @@ Windows 安装器会自动通过注册表与默认路径扫描 Steam 库（含 `
    ```
    WINEDLLOVERRIDES="version=n,b" %command%
    ```
-4. 首次运行会在同目录生成 `pukey_mp.ini` 与日志 `pukey_mp.log`。
+   （Windows 无需此步）
+4. 首次运行会在同目录生成 `pukey_mp.ini` 与日志 `pukey_mp.log`（自定义规则预设保存在 `pukey_pvp_presets.ini`）。
 
 ---
 
